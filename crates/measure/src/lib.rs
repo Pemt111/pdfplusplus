@@ -514,6 +514,7 @@ impl MeasurementAppearance {
     fn write(self, d: &mut Dict, kind: Kind, user_unit: f64) {
         let size = self.caption_size / user_unit;
         d.set(b"PCMeasureFontSize".to_vec(), Object::Real(size));
+        d.set(b"PCMeasurePaperUnit".to_vec(), Object::Real(1.0 / user_unit));
         if kind == Kind::Distance {
             let ending = self.ending.pdf_name();
             d.set(b"LE".to_vec(), Object::Array(vec![Object::name(ending), Object::name(ending)]));
@@ -528,6 +529,26 @@ impl MeasurementAppearance {
             d.set(b"LLE".to_vec(), Object::Real(lle / user_unit));
         }
     }
+}
+
+/// Shared line geometry for the measurement preview. Points are in PDF user space, not
+/// screen pixels; paper_unit is the number of user units per physical point.
+pub fn distance_appearance(
+    appearance: MeasurementAppearance,
+    points: [Point; 2],
+    label: &str,
+    paper_unit: f64,
+) -> Option<pdfcraft_annot::appearance::DimensionGeometry> {
+    if !(1.0 / 75_000.0..=1.0).contains(&paper_unit) || check_points(&points).is_err() {
+        return None;
+    }
+    let appearance = appearance.sanitized();
+    let mut d = Dict::new();
+    d.set(b"Subtype".to_vec(), Object::name("Line"));
+    d.set(b"Cap".to_vec(), Object::Bool(true));
+    d.set(b"PCMeasureValue".to_vec(), PdfString::text(label));
+    appearance.write(&mut d, Kind::Distance, 1.0 / paper_unit);
+    Some(pdfcraft_annot::appearance::dimension_geometry(&d, points, appearance.width * paper_unit))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -684,6 +705,14 @@ fn add_impl(doc: &mut Document, new: &NewMeasurement, appearance: Option<Measure
     }
     if let Some(appearance) = appearance {
         appearance.write(&mut d, new.kind, user_unit);
+        if new.kind == Kind::Distance
+            && let [a, b] = new.points.as_slice()
+        {
+            let geometry = pdfcraft_annot::appearance::dimension_geometry(&d, [*a, *b], appearance.width / user_unit);
+            if let Some(bounds) = geometry.bounds() {
+                d.set(b"Rect".to_vec(), nums(bounds));
+            }
+        }
     }
     // Leave room for the readable numeric caption above the geometry.
     if new.kind != Kind::Distance
@@ -693,7 +722,7 @@ fn add_impl(doc: &mut Document, new: &NewMeasurement, appearance: Option<Measure
         if let Some(v) = values.filter(|v| v.len() == 4) {
             let (width, height) = if let Some(appearance) = appearance {
                 let size = appearance.caption_size / user_unit;
-                (pdfcraft_annot::appearance::text_width(&info.label, size) + 4.0 / user_unit, size + 6.0 / user_unit)
+                (pdfcraft_annot::appearance::text_width(&info.label, size) + 4.0 / user_unit, size * 1.2 + 3.0 / user_unit)
             } else {
                 ((info.label.len() as f64 * 6.0).max(40.0), 16.0)
             };
