@@ -561,6 +561,22 @@ pub fn distance_appearance(
     Some(pdfcraft_annot::appearance::dimension_geometry(&d, points, appearance.width * paper_unit))
 }
 
+/// Caption origin for the styled perimeter and area preview, calculated exactly as the
+/// saved appearance is placed. The caller transforms from user space into the canvas.
+pub fn path_caption(appearance: MeasurementAppearance, kind: Kind, points: &[Point], label: &str, paper_unit: f64) -> Option<Point> {
+    if !matches!(kind, Kind::Perimeter | Kind::Area)
+        || !(1.0 / 75_000.0..=1.0).contains(&paper_unit)
+        || points.len() < 2
+        || check_points(points).is_err()
+    {
+        return None;
+    }
+    let appearance = appearance.sanitized();
+    let rect = styled_rect(&Dict::new(), kind, points, label, appearance, 1.0 / paper_unit).ok()?;
+    let size = appearance.caption_size * paper_unit;
+    Some([(rect[0] + rect[2] - pdfcraft_annot::appearance::text_width(label, size)) * 0.5, rect[3] - size * 1.2])
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewMeasurement {
     pub page: usize,
