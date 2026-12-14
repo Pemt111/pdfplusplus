@@ -302,6 +302,7 @@ pub struct PdfCraftApp {
     pub(crate) highlight_fields: bool,
     /// The unit page sizes and margins are shown in (Preferences ▸ Documents and view).
     pub units: units::Unit,
+    pub measurement: settings::MeasurementPrefs,
     /// Whether page-defined art, trim and bleed boxes are shown.
     pub show_page_boxes: bool,
     /// The paper Create ▸ Blank page makes (#5644): the system region's.

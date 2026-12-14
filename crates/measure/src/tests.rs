@@ -349,9 +349,14 @@ fn closed_polygon_with_repeated_first_vertex_is_not_self_intersecting() {
 #[test]
 fn indirect_viewport_array_stays_indirect() {
     let mut d = fixture("", "/VP 5 0 R", &["[]"]);
+    let original = page(&d, 0).unwrap().dict.get(b"VP").and_then(Object::as_ref).unwrap();
+    assert_eq!(whole_page_scale(&d, 0, [0., 0., 612., 792.]).unwrap(), None);
     set_scale(&mut d, 0, [0.0, 0.0, 100.0, 100.0], "plan", &Scale::new(1.0, "m", 2).unwrap()).unwrap();
     let page = crate::page(&d, 0).unwrap();
     let r = page.dict.get(b"VP").and_then(Object::as_ref).expect("VP stays a reference");
+    assert_eq!(d.get(original).as_array().map(Vec::len), Some(0));
+    assert_eq!(whole_page_scale(&d, 0, [0., 0., 612., 792.]).unwrap(), Some(false));
+    assert_eq!(whole_page_scale(&d, 0, [0., 0., 100., 100.]).unwrap(), Some(true));
     assert_eq!(d.get(r).as_array().map(Vec::len), Some(1));
     close(scale_at(&d, 0, [50.0, 50.0]).unwrap().x, 1.0);
 }
@@ -862,4 +867,30 @@ fn listing_angles_without_a_scale_walks_the_page_tree_once() {
     assert_eq!(PAGE_LOOKUPS.with(std::cell::Cell::get), 0);
     // The public lookup still finds its page.
     assert_eq!(scale_at(&d, 0, [100.0, 100.0]).unwrap().unit, "in");
+}
+
+#[test]
+fn saved_distance_has_one_upright_inline_caption() {
+    for (end, direction) in [([260., 100.], [1., 0.]), ([100., 260.], [0., 1.]), ([220., 260.], [0.6, 0.8])] {
+        for reverse in [false, true] {
+            let mut d = fixture("", "", &[]);
+            let mut points = vec![[100., 100.], end];
+            if reverse {
+                points.reverse();
+            }
+            add(&mut d, &new(Kind::Distance, points), &Meta { date: None, id: "dim".into() }).unwrap();
+            let doc = Document::open(Arc::new(write_full(&d, &SaveOptions::default()).unwrap())).unwrap();
+            let (_, dict) = annot(&doc, 0, 0).unwrap();
+            assert_eq!(dict.name(b"CP"), Some(&b"Inline"[..]));
+            let ap = doc.resolve(dict.get(b"AP").unwrap());
+            let normal = doc.resolve(ap.as_dict().unwrap().get(b"N").unwrap());
+            let Object::Stream(stream) = normal.as_ref() else { panic!("appearance missing") };
+            let data = String::from_utf8(stream.decoded().unwrap()).unwrap();
+            assert_eq!(data.matches(" Tj").count(), 1, "{data}");
+            let matrix: Vec<_> = data.split(" Tm").next().unwrap().split_whitespace().rev().take(6).map(|s| s.parse::<f64>().unwrap()).collect();
+            close(matrix[5], direction[0]);
+            close(matrix[4], direction[1]);
+            assert!(data.matches(" l S").count() >= 2, "{data}");
+        }
+    }
 }

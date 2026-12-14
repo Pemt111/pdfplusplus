@@ -101,10 +101,17 @@ fn line_length(v: Option<f64>) -> f64 {
     v.filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(-MAX_LINE_EXTENT, MAX_LINE_EXTENT))
 }
 
+pub(super) fn inline_dimension(d: &Dict) -> bool {
+    d.name(b"Subtype") == Some(b"Line") && d.name(b"CP") == Some(b"Inline") && d.contains(b"PCMeasureValue")
+}
+
 /// The caption a Line with `/Cap true` shows (ISO 32000-2 Table 178): its `/Contents`, else the
 /// plain text of its `/RC`, on one line and cut to [`MAX_CAPTION_CHARS`]. `None` without a
-/// caption, and for PdfCraft's own measurements, whose label (`/PCMeasureValue`) is the caption.
+/// caption. Inline dimensions use their measured value even if the comment was edited.
 pub(super) fn line_caption(d: &Dict) -> Option<String> {
+    if inline_dimension(d) {
+        return d.get(b"PCMeasureValue")?.as_string().map(PdfString::to_text).filter(|v| v.chars().count() <= MAX_CAPTION_CHARS);
+    }
     if !matches!(d.get(b"Cap"), Some(Object::Bool(true))) || d.contains(b"PCMeasureValue") {
         return None;
     }
@@ -243,7 +250,7 @@ pub(super) fn line_layout(d: &Dict, [a, b]: [(f64, f64); 2], w: f64) -> LineLayo
         let co = nums(d, b"CO").filter(|c| c.len() == 2).unwrap_or_default();
         let h = line_length(co.first().copied());
         let v = line_length(co.get(1).copied());
-        let top = d.name(b"CP") == Some(b"Top");
+        let top = d.name(b"CP") == Some(b"Top") || (inline_dimension(d) && len < width + 16.0);
         // The caption's centre, as a distance along the line from `p`.
         let centre = len / 2.0 + h * (tx * ux + ty * uy);
         let mid = along(centre);

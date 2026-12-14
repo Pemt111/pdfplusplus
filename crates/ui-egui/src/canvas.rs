@@ -1830,7 +1830,7 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
         can_crop: can_modify,
         preparing,
         presenting,
-        units: app.units,
+        measurement: app.measurement,
         navigation,
         host: &app.host,
         wake: &app.wake,

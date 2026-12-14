@@ -898,7 +898,9 @@ fn finish_appearance(context: &AppearanceContext<'_>, mut drawing: AppearanceDra
     // A restyle regenerates the path and its value together.
     let mut out = drawing.content.into_bytes();
     out.extend(drawing.tail);
-    if let Some(value) = context.dict.get(b"PCMeasureValue").and_then(Object::as_string) {
+    if !symbols::inline_dimension(context.dict)
+        && let Some(value) = context.dict.get(b"PCMeasureValue").and_then(Object::as_string)
+    {
         let value = value.to_text();
         if value.chars().count() <= 256 && matches!(context.subtype, b"Line" | b"PolyLine" | b"Polygon") {
             let size = 10.0;
@@ -1119,9 +1121,9 @@ fn draw_line(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) -
         }
     }
     if let Some((text, m)) = layout.caption {
-        // The caption is black, in the standard font the measurement label uses.
+        let ink = if symbols::inline_dimension(d) { rg(col) } else { "0 g ".to_owned() };
         tail.extend(
-            format!("q 0 g BT /Helv {} Tf {} {} {} {} {} {} Tm ", n(CAPTION_SIZE), n(m[0]), n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5])).bytes(),
+            format!("q {ink}BT /Helv {} Tf {} {} {} {} {} {} Tm ", n(CAPTION_SIZE), n(m[0]), n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5])).bytes(),
         );
         // WinAnsi bytes go into the stream as-is, not through UTF-8.
         tail.extend(literal(&win_ansi(&text)));

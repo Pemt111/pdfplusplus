@@ -409,6 +409,10 @@ impl Document {
         let e = self.editor.as_ref().ok_or("the document can't be read")?;
         measure::scale_at_or(&e.cos, page, at, per_point, unit).map_err(|e| e.to_string())
     }
+    pub fn whole_page_scale(&self, page: usize, bounds: [f64; 4]) -> Result<Option<bool>, String> {
+        let e = self.editor.as_ref().ok_or("the document can't be read")?;
+        measure::whole_page_scale(&e.cos, page, bounds).map_err(|e| e.to_string())
+    }
     pub fn measurement_to_user(&self, page: usize, point: measure::Point) -> Result<measure::Point, String> {
         let e = self.editor.as_ref().ok_or("the document can't be read")?;
         measure::view_to_user(&e.cos, page, point).map_err(|e| e.to_string())

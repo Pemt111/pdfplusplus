@@ -64,7 +64,8 @@ pub struct Snap {
     pub kind: SnapKind,
     pub distance: f64,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SnapOptions {
     pub endpoints: bool,
     pub midpoints: bool,
