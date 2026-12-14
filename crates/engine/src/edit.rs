@@ -161,6 +161,8 @@ pub enum Edit {
     },
     /// Add a calibrated distance, perimeter or area annotation.
     AddMeasurement(measure::NewMeasurement),
+    /// Add a calibrated measurement with explicit paper-space appearance.
+    AddStyledMeasurement(measure::NewMeasurement, measure::MeasurementAppearance),
     /// Store a drawing scale for a rectangular viewport (PDF user space).
     SetMeasurementScale {
         page: usize,
