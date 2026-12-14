@@ -275,6 +275,7 @@ impl Edit {
             Edit::SetMarkupRange { .. } => Label::of("Change marked text"),
             Edit::ResizeAnnotation { .. } => Label::of("Resize comment"),
             Edit::StyleAnnotation { .. }
+            | Edit::RestyleMeasurement { .. }
             | Edit::FillAnnotation { .. }
             | Edit::PartOpacity { .. }
             | Edit::FontSizeAnnotation { .. }
