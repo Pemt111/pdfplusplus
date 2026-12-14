@@ -74,7 +74,7 @@ fn main() {
         .set("ProductName", if nightly { "PDF++ Nightly" } else { "PDF++" })
         .set("FileDescription", if nightly { "PDF++ Nightly" } else { "PDF++" })
         .set("LegalCopyright", "Copyright (c) the PdfCraft contributors. MIT OR Apache-2.0.")
-        .set("OriginalFilename", "pdfplusplus.exe")
+        .set("OriginalFilename", "PDF++.exe")
         .set("InternalName", "pdfplusplus");
     if nightly {
         // The Launcher verifies the PE ProductVersion against the exact feed identity, not FileVersion.
