@@ -44,11 +44,11 @@ mod agent_settings;
 pub use agent_settings::{read_prefs, read_settings};
 
 /// The id the ArtCraft Launcher's app list names PdfCraft by (its catalog id).
-pub const LAUNCHER_APP_ID: &str = "pdfcraft";
+pub const LAUNCHER_APP_ID: &str = "pdfplusplus";
 /// The app's name in messages and its default agent folder (`Documents/ArtCraft/Agents/PdfCraft`).
-pub const APP_NAME: &str = "PdfCraft";
+pub const APP_NAME: &str = "PDF++";
 /// The desktop app's file name beside the CLI (without `.exe`).
-pub const APP_EXE: &str = "pdfcraft";
+pub const APP_EXE: &str = "pdfplusplus";
 
 /// How long connecting to the window may take: it is on this computer.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -62,14 +62,14 @@ pub fn allowed_now(connect_agents: bool) -> bool {
     shared::agents_allowed(shared::mcp_flag(), shared::launcher_allows(LAUNCHER_APP_ID), connect_agents)
 }
 
-/// The desktop app's settings folder, chosen the way the app chooses it (`PDFCRAFT_CONFIG_DIR`, a
+/// The desktop app's settings folder, chosen the way the app chooses it (`PDFPLUSPLUS_CONFIG_DIR`, a
 /// portable data folder beside the executables, else the platform's folder): the same names as
 /// `pdfcraft_ui_egui::settings::PdfCraftSettings`. `None` when there is none (an empty
-/// `PDFCRAFT_CONFIG_DIR`, no home folder).
+/// `PDFPLUSPLUS_CONFIG_DIR`, no home folder).
 pub fn settings_dir() -> Option<PathBuf> {
     use craft::settings::paths::{self, Portable, Probe};
-    let portable = Portable { markers: &["portable.txt", "PdfCraft.portable"], dir: "PdfCraftData" };
-    paths::resolve_named("pdfcraft", "PdfCraft", &portable, &craft::settings::Location::Auto, &Probe::default()).dir
+    let portable = Portable { markers: &["portable.txt", "PDFPlusPlus.portable"], dir: "PDFPlusPlusData" };
+    paths::resolve_named("pdfplusplus", "PDFPlusPlus", &portable, &craft::settings::Location::Auto, &Probe::default()).dir
 }
 
 // ---- The open window ---------------------------------------------------------------------------

@@ -262,11 +262,11 @@ pub struct PdfCraftSettings {
 }
 
 impl Settings for PdfCraftSettings {
-    const APP_ID: &'static str = "pdfcraft";
-    const FOLDER_NAME: &'static str = "PdfCraft";
+    const APP_ID: &'static str = "pdfplusplus";
+    const FOLDER_NAME: &'static str = "PDFPlusPlus";
     const SCHEMA_VERSION: u32 = 1;
-    const PORTABLE_MARKERS: &'static [&'static str] = &["portable.txt", "PdfCraft.portable"];
-    const PORTABLE_DIR: &'static str = "PdfCraftData";
+    const PORTABLE_MARKERS: &'static [&'static str] = &["portable.txt", "PDFPlusPlus.portable"];
+    const PORTABLE_DIR: &'static str = "PDFPlusPlusData";
 }
 
 /// The settings store the app reads its preferences from and writes them to.
@@ -360,24 +360,8 @@ pub fn dictionary_dir() -> Option<PathBuf> {
 /// The folders the last releases kept `app.ron` in, nearest first.
 #[cfg(not(target_arch = "wasm32"))]
 fn legacy_folders(resolved: &craft::settings::Resolved) -> Vec<PathBuf> {
-    // A portable 0.22 installation kept app.ron alongside its own data. Importing
-    // a desktop profile here would both lose that installation's preferences and
-    // expose unrelated recent documents in a portable copy.
-    if !matches!(resolved.rule, craft::settings::Rule::Platform | craft::settings::Rule::Fallback) {
-        return resolved.dir.iter().cloned().collect();
-    }
-    let mut folders: Vec<_> = resolved.dir.iter().cloned().collect();
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-        folders.extend(config.map(|c| c.join("pdfcraft")));
-    }
-    folders.extend(eframe::storage_dir("PdfCraft"));
-    folders.extend(eframe::storage_dir("PrintCraft"));
-    folders
+    // Never import recent documents or preferences from upstream profiles.
+    resolved.dir.iter().cloned().collect()
 }
 
 /// The old files to import on first run; none on the web, which has no `app.ron`.
@@ -396,13 +380,13 @@ pub fn legacy_files() -> Vec<LegacyFile<PdfCraftSettings>> {
 #[test]
 fn legacy_search_respects_the_selected_profile() {
     use craft::settings::{Resolved, Rule};
-    let profile = PathBuf::from("PdfCraftData");
+    let profile = PathBuf::from("PDFPlusPlusData");
     let resolve = |rule, dir| legacy_folders(&Resolved { dir, rule, warning: None });
-    for rule in [Rule::Portable, Rule::Override, Rule::EnvVar("PDFCRAFT_CONFIG_DIR".into())] {
+    for rule in [Rule::Portable, Rule::Override, Rule::EnvVar("PDFPLUSPLUS_CONFIG_DIR".into())] {
         assert_eq!(resolve(rule, Some(profile.clone())), vec![profile.clone()]);
     }
-    assert!(resolve(Rule::Isolated("PDFCRAFT_CONFIG_DIR".into()), None).is_empty());
-    assert_eq!(resolve(Rule::Platform, Some(profile.clone())).first(), Some(&profile));
+    assert!(resolve(Rule::Isolated("PDFPLUSPLUS_CONFIG_DIR".into()), None).is_empty());
+    assert_eq!(resolve(Rule::Platform, Some(profile.clone())), vec![profile]);
 }
 
 /// The `app.ron` of each folder, a PdfCraft entry then a PrintCraft entry, in folder order.

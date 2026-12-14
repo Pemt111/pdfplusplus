@@ -43,7 +43,11 @@ fn craft_fonts(dir: &std::path::Path, required: bool) -> Result<String, String> 
     let mut out = manifest(dir, &dir.join("fonts/manifest.txt"), wasm, false)?;
     if !wasm {
         let chinese = dir.join("fonts/simplified-chinese-manifest.txt");
-        println!("cargo::rerun-if-changed={}", chinese.display());
+        // Cargo treats a missing watched file as dirty on every build. Watch
+        // the existing fonts folder for additions until the optional file exists.
+        if !chinese.exists() {
+            println!("cargo::rerun-if-changed={}", dir.join("fonts").display());
+        }
         match chinese.try_exists() {
             Ok(false) if required => {
                 return Err(format!("{}: CRAFT_FONTS_REQUIRED is set but the simplified-Chinese font manifest is missing", chinese.display()));

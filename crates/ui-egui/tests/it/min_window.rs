@@ -32,11 +32,11 @@ fn the_all_tools_heading_aligns_with_its_list_on_home() {
 #[test]
 fn home_separates_cards_more_than_a_heading_from_its_tools() {
     let h = harness(egui::vec2(1280.0, 800.0));
-    let community = h.get_by_role_and_label(Role::Group, "Join the ArtCraft community").rect();
+    let welcome = h.get_by_label_contains("Welcome to PDF++").rect();
     let recommended = h.get_by_role_and_label(Role::Group, "Recommended tools");
     let title = recommended.get_by_role_and_label(Role::Label, "Recommended tools").rect();
     let grid = recommended.get_by_role_and_label(Role::ListBox, "Recommended tools").rect();
-    assert!(recommended.rect().top() - community.bottom() > grid.top() - title.bottom());
+    assert!(recommended.rect().top() - welcome.bottom() > grid.top() - title.bottom());
 }
 
 #[test]

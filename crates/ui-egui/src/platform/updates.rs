@@ -12,8 +12,8 @@ use craft::update::updater::{Action, Status};
 
 use crate::PdfCraftApp;
 
-/// Where every PdfCraft release is listed.
-pub const RELEASES_PAGE: &str = "https://github.com/storytold/pdfcraft/releases";
+/// Release page for the fork. Production uses an offline update source.
+pub const RELEASES_PAGE: &str = "https://github.com/Pemt111/pdfplusplus/releases";
 
 impl PdfCraftApp {
     /// Whether the app asks for a newer release on its first frame (off until the desktop app turns it on).
@@ -27,8 +27,6 @@ impl PdfCraftApp {
     pub fn check_for_updates(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.updater.check_now();
-        #[cfg(target_arch = "wasm32")]
-        self.open_url(RELEASES_PAGE);
     }
 
     /// One frame of the update flow, before the dialog host runs: starts the checks, drives the

@@ -1074,7 +1074,7 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
     // the label.
     let (menu, preferences) = if h.ctx.os() == egui::os::OperatingSystem::Mac {
         let ja = pdfcraft_ui_egui::i18n::Lang::from_code("ja").unwrap();
-        ("PdfCraft", pdfcraft_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…'))
+        ("PDF++", pdfcraft_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…'))
     } else {
         ("編集", "環境設定")
     };

@@ -16,7 +16,6 @@ use pdfcraft_ui_egui::PdfCraftApp;
 use pdfcraft_ui_egui::settings::import_json;
 
 use crate::control::{info, services_asking};
-use crate::support::AppHarness as _;
 
 fn release(tag: &str) -> craft::update::Release {
     craft::update::Release {
@@ -107,7 +106,7 @@ fn a_newer_release_is_offered_for_download() {
         }
     }
     let mut h = harness(Ok(Some("v99.0.0")));
-    assert!(h.execute("help.check_updates"));
+    h.state_mut().check_for_updates();
     settle(&mut h);
     assert!(update_dialog_open(&h), "the found release is offered in a dialog");
     h.key_press(egui::Key::Escape);
@@ -142,19 +141,19 @@ fn run_until_asked(h: &mut Harness<'static, PdfCraftApp>, calls: &AtomicUsize, t
 }
 
 /// Whether the settings the app would save have the check at start on; an app that saved no value
-/// has the default, which is on.
+/// has the PDF++ default, which is off.
 fn check_at_start_saved(app: &PdfCraftApp) -> bool {
-    app.settings_snapshot().layout.update_check_at_start.unwrap_or(true)
+    app.settings_snapshot().layout.update_check_at_start.unwrap_or(false)
 }
 
 #[test]
 fn the_preference_keeps_the_check_at_start_from_reaching_the_network() {
     let calls = Arc::new(AtomicUsize::new(0));
-    assert!(check_at_start_saved(&app_asking(counting_source(&calls))), "on by default");
+    assert!(!check_at_start_saved(&app_asking(counting_source(&calls))), "off by default");
 
     // The same start with the preference left on does ask, so a count of none below means
     // the preference held the check back and not that it hadn't run yet.
-    let (mut h, calls) = started_with("{}");
+    let (mut h, calls) = started_with(r#"{"update_check_at_start": true}"#);
     run_until_asked(&mut h, &calls, std::time::Duration::from_secs(30));
     assert_eq!(calls.load(SeqCst), 1, "on, the app asks at start");
 
@@ -166,19 +165,19 @@ fn the_preference_keeps_the_check_at_start_from_reaching_the_network() {
     restarted.apply_settings(&h.state().settings_snapshot());
     assert!(!check_at_start_saved(&restarted), "the choice is kept");
 
-    // Help ▸ Check for updates still asks.
-    assert!(h.execute("help.check_updates"));
+    // Explicitly exercise the injected source without exposing an update command.
+    h.state_mut().check_for_updates();
     settle(&mut h);
     assert_eq!(calls.load(SeqCst), 1);
     assert!(update_dialog_open(&h), "the release the source offered is on screen");
 }
 
 #[test]
-fn settings_from_the_old_opt_in_leave_the_check_at_start_on() {
+fn settings_from_the_old_opt_in_leave_the_check_at_start_off() {
     let mut app = app_asking(source(Ok(None)));
     app.apply_settings(&import_json(r#"{"check_updates_at_start": false}"#).0);
-    assert!(check_at_start_saved(&app), "a key of the removed option decides nothing");
-    assert_ne!(app.settings_snapshot().layout.update_check_at_start, Some(false));
+    assert!(!check_at_start_saved(&app), "a key of the removed option decides nothing");
+    assert_eq!(app.settings_snapshot().layout.update_check_at_start, Some(false));
 }
 
 /// An app with an unsaved change to a form in a new temporary folder, which Save writes without
@@ -203,7 +202,7 @@ fn app_with_unsaved_file(test: &str) -> (Harness<'static, PdfCraftApp>, PathBuf)
     let app = h.state_mut();
     app.open_bytes(&egui::Context::default(), "source.pdf", Some(path.to_string_lossy().into_owned()), bytes).unwrap();
     assert!(app.apply_edit(&egui::Context::default(), Edit::SetFieldValue { name: "name".into(), value: FieldValue::Text("Changed".into()) }));
-    assert!(h.execute("help.check_updates"));
+    h.state_mut().check_for_updates();
     settle(&mut h);
     assert!(h.state().dialogs.is_open::<UpdateCheckDialog>(), "the check's result is on screen");
     (h, path)

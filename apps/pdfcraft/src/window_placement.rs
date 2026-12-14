@@ -123,11 +123,11 @@ fn with_hwnd(window: &winit::window::Window, mut action: impl FnMut(&HWND) -> wi
         if hwnd.ptr() as isize == raw.hwnd.get()
             && let Err(error) = action(&hwnd)
         {
-            log::warn!("could not apply the PdfCraft window placement: {error}");
+            log::warn!("could not apply the PDF++ window placement: {error}");
         }
         true
     }) {
-        log::warn!("could not read the PdfCraft window placement: {error}");
+        log::warn!("could not read the PDF++ window placement: {error}");
     }
 }
 

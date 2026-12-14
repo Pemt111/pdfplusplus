@@ -20,20 +20,14 @@ fn harness(setup: impl FnOnce(&mut PdfCraftApp) + 'static) -> Harness<'static, P
 }
 
 #[test]
-fn home_community_card_closes_for_this_run() {
-    let mut h = harness(|_| {});
-    let card = h.get_by_role_and_label(egui::accesskit::Role::Group, "Join the ArtCraft community");
-    let close = card.get_by_label("Close");
-    let close_rect = close.rect();
-    let end_gap = card.rect().right() - close_rect.right();
-    assert!(end_gap >= 0.0 && end_gap < close_rect.width(), "Close sits just inside the card's trailing edge");
-    close.click();
-    h.run_steps(2);
-    assert!(h.state().community_card_closed);
-    assert!(h.query_by_label("Join the ArtCraft community").is_none());
-    assert!(h.query_by_label("Join our Discord").is_none());
-    // Not remembered: a fresh app shows the card again.
-    assert!(!crate::control::new_app().community_card_closed);
+fn home_has_no_suite_promotions() {
+    let h = harness(|_| {});
+    for label in ["Join the ArtCraft community", "Join our Discord", "Discord"] {
+        assert!(h.query_by_label(label).is_none());
+    }
+    for id in ["help.discord", "help.app_page", "help.website", "help.check_updates"] {
+        assert!(pdfcraft_engine::commands::command(id).is_none());
+    }
 }
 
 /// Runs frames until the node labelled `label` exists and has stopped moving, then returns it. A table row is named by
@@ -79,8 +73,8 @@ fn embedded_mode_hides_community_links_and_discord_button() {
     });
     assert!(h.query_by_label("Join the ArtCraft community").is_none());
     assert!(h.query_by_label("Join our Discord").is_none());
-    assert!(h.query_by_label("PdfCraft web page").is_none());
-    assert!(h.query_by_label("PdfCraft on GitHub").is_none());
+    assert!(h.query_by_label("PDF++ web page").is_none());
+    assert!(h.query_by_label("PDF++ on GitHub").is_none());
     assert!(h.query_by_label("ArtCraft website").is_none());
     assert!(h.query_by_label("Discord").is_none());
 }
@@ -130,14 +124,14 @@ fn about_copy_button_puts_the_version_info_on_the_clipboard() {
     let text = keep.copied().expect("Copy wrote to the clipboard");
     let machine = format!("OS: {} {}", std::env::consts::OS, std::env::consts::ARCH);
     let mut from = 0;
-    for part in ["PdfCraft ", NIGHTLY, "c8cf30aa", "built 2026-12-02", machine.as_str(), "GPU, Test Adapter (Metal, IntegratedGpu)"] {
+    for part in ["PDF++ ", NIGHTLY, "c8cf30aa", "built 2026-12-02", machine.as_str(), "GPU, Test Adapter (Metal, IntegratedGpu)"] {
         let at = text[from..].find(part).unwrap_or_else(|| panic!("{part:?} missing or out of order in {text}"));
         from += at + part.len();
     }
     assert!(text.contains(&format!("\n{machine}\n")), "{text}");
     assert!(text.ends_with("Renderer: GPU, Test Adapter (Metal, IntegratedGpu)"), "{text}");
     assert!(!text.contains("c8cf30aa1"), "only 8 characters of the commit: {text}");
-    assert!(text.starts_with(&format!("PdfCraft {NIGHTLY} ")), "the app's own version, not the release's: {text}");
+    assert!(text.starts_with(&format!("PDF++ {NIGHTLY} ")), "the app's own version, not the release's: {text}");
 }
 
 /// A nightly's version string, which differs from the release version in `Cargo.toml`.

@@ -25,9 +25,9 @@ use crate::agent_scope::{self, Guard};
 pub use crate::agent_settings::{AgentPrefs, CONNECT_AGENTS, SETTINGS_FILE, read_prefs, read_settings};
 
 /// The id the ArtCraft Launcher's app list names PdfCraft by (its catalog id).
-pub const LAUNCHER_APP_ID: &str = "pdfcraft";
+pub const LAUNCHER_APP_ID: &str = "pdfplusplus";
 /// The app's name in messages and its default agent folder (`Documents/ArtCraft/Agents/PdfCraft`).
-pub const APP_NAME: &str = "PdfCraft";
+pub const APP_NAME: &str = "PDF++";
 /// The id of the Preferences page of the agent settings, and the key they sit under in its draft.
 pub const PAGE: &str = "integrations";
 /// The page's title in Preferences, as the other Craft apps name it.
@@ -155,7 +155,7 @@ impl PdfCraftApp {
             return Err(format!("agents can't change the agent settings: the person sets them in Preferences › {PAGE_TITLE}"));
         }
         if agents.link.is_none() {
-            return Err("the agent settings can't be changed while PdfCraft runs with --control; change them in a run without it".into());
+            return Err("the agent settings can't be changed while PDF++ runs with --control; change them in a run without it".into());
         }
         if prefs.settings.control_port > u32::from(u16::MAX) {
             return Err(format!("the control port must be 0 to {}, not {}", u16::MAX, prefs.settings.control_port));
@@ -247,9 +247,7 @@ pub(crate) fn bound_request(app: &PdfCraftApp, params: &Value) -> Result<(String
     };
     let held = app.agent_folders.as_ref().is_some_and(|now| same(&read, &now.read) && same(&write, &now.write));
     if !held {
-        return Err(
-            "the agent folders in PdfCraft's Preferences › AI Integrations changed; nothing was done: check agent_folders and try again".into()
-        );
+        return Err("the agent folders in PDF++'s Preferences › AI Integrations changed; nothing was done: check agent_folders and try again".into());
     }
     Ok((method.to_owned(), params.get("params").cloned().unwrap_or_else(|| json!({}))))
 }
@@ -269,7 +267,7 @@ mod tests {
 
     /// An app whose agent settings live in `dir`, PdfCraft's own consent off, without the flag.
     fn app(dir: &Path) -> PdfCraftApp {
-        let host = Host::builder(AppInfo { id: "pdfcraft", name: "PdfCraft", version: "test" }).build();
+        let host = Host::builder(AppInfo { id: "pdfplusplus", name: "PDF++", version: "test" }).build();
         let services = crate::AppServices::new(
             Wake::none(),
             craft::platform::clipboard::Clipboard::new(craft::platform::clipboard::SystemClipboard::new()),
@@ -282,7 +280,7 @@ mod tests {
         let save_dir = dir.to_path_buf();
         let save: SaveFn = Box::new(move |prefs| write_settings(&save_dir, prefs).map_err(|e| e.to_string()));
         let guard_for: GuardFn = Box::new(|_| Ok(agent_scope::deny_all()));
-        let agents = Agents::new(dir.to_path_buf(), "PdfCraft test".into(), AgentSwitch::fixed(false, false), read_prefs(dir), save, guard_for);
+        let agents = Agents::new(dir.to_path_buf(), "PDF++ test".into(), AgentSwitch::fixed(false, false), read_prefs(dir), save, guard_for);
         app.with_agents(agents);
         app
     }
