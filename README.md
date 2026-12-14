@@ -13,7 +13,7 @@ With Rust 1.95 or later and the Visual Studio C++ build tools installed, open Po
 .\run.ps1
 ```
 
-Pass a PDF path as an optional argument. The first build downloads and compiles dependencies. Later runs reuse Cargo's release build cache and rebuild only when needed. The equivalent Cargo command is `cargo run --locked --release -p pdfcraft --bin pdfplusplus`. The default output is `target\release\pdfplusplus.exe`. To launch an existing build without invoking Cargo, run `.\target\release\pdfplusplus.exe`. The CLI remains `pdfcraft-cli`.
+Pass a PDF path as an optional argument. The first build downloads and compiles dependencies. Later runs reuse Cargo's release build cache and rebuild only when needed. The launcher builds the internal Cargo target `pdfplusplus`, copies the successful release build to `target\release\PDF++.exe`, and launches that executable. Pin `PDF++.exe` to the taskbar; subsequent runs of `run.ps1` refresh the same file. To launch an existing build without invoking Cargo, run `.\target\release\PDF++.exe`. The internal `pdfplusplus.exe` remains a Cargo build artifact. The CLI remains `pdfcraft-cli`.
 
 On Windows the default settings folder is `%APPDATA%\PDFPlusPlus`. Set `PDFPLUSPLUS_CONFIG_DIR` to override it. Put `portable.txt` beside the executable for a local `PDFPlusPlusData` folder. No upstream profile is imported.
 
