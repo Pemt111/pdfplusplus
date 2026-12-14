@@ -558,6 +558,15 @@ impl CanvasTool for MeasureTool<'_> {
             let zoom = screen(a)?.distance(screen(b)?);
             (paper.is_finite() && paper > 0.0 && zoom.is_finite() && zoom > 0.0).then_some((paper.clamp(1.0 / 75_000.0, 1.0), zoom))
         });
+        let paint_caption = |text: &str, base: egui::Pos2, along: egui::Pos2, zoom: f32| {
+            let axis = (along - base).normalized();
+            let normal = egui::vec2(-axis.y, axis.x);
+            let size = (appearance.caption_size as f32 * zoom).clamp(1.0, 512.0);
+            let runs = [DocRun::new(text, FontRef::proportional(), size, colour)];
+            let mut layout = DocText::new(&runs).layout(style.frame_ctx(), style.tokens, style.direction);
+            layout.rotation = axis.angle();
+            draw.galley(base - normal * layout.first_baseline, &layout);
+        };
         if self.tool == Tool::Distance
             && let [a, b] = vertices.as_slice()
             && let Some(reading) = &self.view.reading
@@ -585,13 +594,7 @@ impl CanvasTool for MeasureTool<'_> {
             if let Some((text, m)) = geometry.caption
                 && let (Some(base), Some(along)) = (screen([m[4], m[5]]), screen([m[4] + m[0], m[5] + m[1]]))
             {
-                let axis = (along - base).normalized();
-                let normal = egui::vec2(-axis.y, axis.x);
-                let size = (appearance.caption_size as f32 * zoom).clamp(1.0, 512.0);
-                let runs = [DocRun::new(text.as_str(), FontRef::proportional(), size, colour)];
-                let mut layout = DocText::new(&runs).layout(style.frame_ctx(), style.tokens, style.direction);
-                layout.rotation = axis.angle();
-                draw.galley(base - normal * layout.first_baseline, &layout);
+                paint_caption(&text, base, along, zoom);
             }
         } else if positions.len() >= 2 {
             if self.tool == Tool::Calibrate {
@@ -604,6 +607,13 @@ impl CanvasTool for MeasureTool<'_> {
                     && let (Some(a), Some(b)) = (positions.first(), positions.last())
                 {
                     draw.stroke(&PaintShape::Path(vec![*b, *a]), stroke, colour);
+                }
+                if let Some((paper, zoom)) = units
+                    && let Some(reading) = &self.view.reading
+                    && let Some(origin) = measure::path_caption(appearance, self.tool.kind(), &vertices, &reading.label, paper)
+                    && let (Some(base), Some(along)) = (screen(origin), screen([origin[0] + 1.0, origin[1]]))
+                {
+                    paint_caption(&reading.label, base, along, zoom);
                 }
             }
         }
@@ -628,7 +638,7 @@ impl CanvasTool for MeasureTool<'_> {
             });
             label(name.to_string(), at + egui::vec2(cx.slop, -cx.slop * 3.0), good);
         }
-        if self.tool != Tool::Distance
+        if self.tool == Tool::Calibrate
             && let Some(reading) = &self.view.reading
         {
             label(reading.label.clone(), at + egui::vec2(cx.slop, cx.slop), accent);
