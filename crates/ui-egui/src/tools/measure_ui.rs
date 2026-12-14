@@ -15,13 +15,15 @@ use craft::ui::{
     list::{List, ListRow},
     notices::Notice,
     pickers::{Select, UnitSelect},
-    primitives::{Draw, PaintShape, StrokeWidth, TextRun, glyph},
-    runtime::env::UnitKind,
+    primitives::{DataWidth, DocRun, DocText, Draw, PaintShape, StrokeWidth, TextRun, glyph},
+    runtime::{env::UnitKind, requests::ColorRequest},
+    fonts::FontRef,
+    style::DataColor,
     text::{NumberField, TextField},
 };
 use pdfcraft_engine::{
     Document, Edit, Style,
-    measure::{self, Kind, NewMeasurement, PageUnit, Point, Reading, Scale},
+    measure::{self, DimensionEnding, Kind, MeasurementAppearance, NewMeasurement, PageUnit, Point, Reading, Scale},
 };
 // PLAN: assumed `pdfcraft_render::DocInfo` as the type of `Document::info` (pdf-canvas-w9 passes `cx.info`)
 
@@ -79,6 +81,8 @@ pub struct MeasureView {
     calibration: Option<Calibration>,
     resume: Tool,
     scale_open: bool,
+    appearance_open: bool,
+    appearance_advanced: bool,
     scope: Option<bool>,
     replace_regions: bool,
     scale_status: String,
@@ -122,6 +126,8 @@ impl Default for MeasureView {
             calibration: None,
             resume: Tool::Distance,
             scale_open: false,
+            appearance_open: false,
+            appearance_advanced: false,
             scope: None,
             replace_regions: false,
             scale_status: String::new(),
@@ -530,44 +536,65 @@ impl CanvasTool for MeasureTool<'_> {
         let good = style.color(style.tokens.color.status.good.solid);
         let screen = |p: Point| self.pages.to_screen(page, self.pages.to_doc(page, p));
         let side = draw.width(StrokeWidth::Heavy);
-        let positions: Vec<egui::Pos2> =
-            self.vertices(cx.pointer.is_some() && self.view.calibration.is_none()).iter().filter_map(|&p| screen(p)).collect();
+        let vertices = self.vertices(cx.pointer.is_some() && self.view.calibration.is_none());
+        let positions: Vec<egui::Pos2> = vertices.iter().filter_map(|&p| screen(p)).collect();
+        let appearance = self.view.prefs.appearance;
+        let [r, g, b] = appearance.color.map(|v| (v * 255.0).round() as u8);
+        let colour = DataColor::new(egui::Color32::from_rgb(r, g, b));
+        let units = self.doc.measurement_to_user(page, [0.0, 0.0]).ok().and_then(|a| {
+            let b = self.doc.measurement_to_user(page, [1.0, 0.0]).ok()?;
+            let paper = measure::distance(a, b);
+            let zoom = screen(a)?.distance(screen(b)?);
+            (paper.is_finite() && paper > 0.0 && zoom.is_finite() && zoom > 0.0).then_some((paper.clamp(1.0 / 75_000.0, 1.0), zoom))
+        });
         if self.tool == Tool::Distance
-            && let [a, b] = positions.as_slice()
+            && let [a, b] = vertices.as_slice()
             && let Some(reading) = &self.view.reading
+            && let Some((paper, zoom)) = units
+            && let Some(geometry) = measure::distance_appearance(appearance, [*a, *b], &reading.label, paper)
         {
-            // Use the same upright reading direction and central gap as the saved /Line.
-            let mut axis = (*b - *a).normalized();
-            if axis.x < 0.0 || (axis.x == 0.0 && axis.y > 0.0) {
-                axis = -axis;
-            }
-            let mid = *a + (*b - *a) * 0.5;
-            let run = TextRun::new(reading.label.as_str()).color(accent).rotated(axis.angle());
-            let layout = draw.layout(&run, f32::INFINITY);
-            let half = layout.size() * 0.5;
-            let radius = a.distance(*b) * 0.5;
-            let normal = egui::vec2(-axis.y, axis.x);
-            let mut centre = mid;
-            if radius > half.x + side {
-                for sign in [-1.0, 1.0] {
-                    draw.stroke(
-                        &PaintShape::Path(vec![mid + axis * (sign * radius), mid + axis * (sign * (half.x + side))]),
-                        StrokeWidth::Medium,
-                        accent,
-                    );
+            let stroke = DataWidth::points((appearance.width as f32 * zoom).max(0.1));
+            for [s, e] in geometry.strokes {
+                if let (Some(s), Some(e)) = (screen(s), screen(e)) {
+                    draw.stroke(&PaintShape::Path(vec![s, e]), stroke, colour);
                 }
-            } else {
-                centre -= normal * (half.y + side);
-                draw.stroke(&PaintShape::Path(positions.clone()), StrokeWidth::Medium, accent);
             }
-            draw.galley(centre - axis * half.x - normal * half.y, &layout);
+            for mark in geometry.marks {
+                let points: Vec<_> = mark.points.iter().filter_map(|&p| screen(p)).collect();
+                if points.len() == mark.points.len() {
+                    if mark.filled {
+                        let shape = PaintShape::Polygon(points);
+                        draw.data_fill(&shape, colour);
+                        draw.stroke(&shape, stroke, colour);
+                    } else {
+                        draw.stroke(&PaintShape::Path(points), stroke, colour);
+                    }
+                }
+            }
+            if let Some((text, m)) = geometry.caption
+                && let (Some(base), Some(along)) = (screen([m[4], m[5]]), screen([m[4] + m[0], m[5] + m[1]]))
+            {
+                let axis = (along - base).normalized();
+                let normal = egui::vec2(-axis.y, axis.x);
+                let size = (appearance.caption_size as f32 * zoom).clamp(1.0, 512.0);
+                let runs = [DocRun::new(text.as_str(), FontRef::proportional(), size, colour)];
+                let mut layout = DocText::new(&runs).layout(style.frame_ctx(), style.tokens, style.direction);
+                layout.rotation = axis.angle();
+                draw.galley(base - normal * layout.first_baseline, &layout);
+            }
         } else if positions.len() >= 2 {
-            draw.stroke(&PaintShape::Path(positions.clone()), StrokeWidth::Medium, accent);
-        }
-        if self.tool == Tool::Area
-            && let (Some(a), Some(b)) = (positions.first(), positions.last())
-        {
-            draw.stroke(&PaintShape::Path(vec![*b, *a]), StrokeWidth::Medium, accent);
+            if self.tool == Tool::Calibrate {
+                draw.stroke(&PaintShape::Path(positions.clone()), StrokeWidth::Medium, accent);
+            } else {
+                let zoom = units.map_or(1.0, |(_, zoom)| zoom);
+                let stroke = DataWidth::points((appearance.width as f32 * zoom).max(0.1));
+                draw.stroke(&PaintShape::Path(positions.clone()), stroke, colour);
+                if self.tool == Tool::Area
+                    && let (Some(a), Some(b)) = (positions.first(), positions.last())
+                {
+                    draw.stroke(&PaintShape::Path(vec![*b, *a]), stroke, colour);
+                }
+            }
         }
 
         for &p in &positions {
@@ -620,7 +647,7 @@ fn finish(state: &mut MeasureView, pending: &mut Option<Edit>, page: usize, tool
         return;
     }
     if let Some(scale) = state.scale.clone() {
-        *pending = Some(Edit::AddMeasurement(NewMeasurement {
+        *pending = Some(Edit::AddStyledMeasurement(NewMeasurement {
             page,
             kind: tool.kind(),
             points: state.points.clone(),
@@ -628,7 +655,7 @@ fn finish(state: &mut MeasureView, pending: &mut Option<Edit>, page: usize, tool
             style: Style { color: [0.0, 0.47, 0.84], ..Style::default() },
             label: state.label.clone(),
             author: author.into(),
-        }));
+        }, state.prefs.appearance));
         state.cancel();
     }
 }
@@ -720,6 +747,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     let Some(doc) = app.session.get(id) else { return };
     let units = app.units;
+    let recent = app.recent_colours.clone();
     let page = app.views[index].current();
     let info = doc.info.pages.get(page).cloned();
     let state = &mut app.views[index].session.measure;
@@ -861,6 +889,21 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     decimals(ui, tl!("Length decimals"), &mut state.prefs.precision);
     decimals(ui, tl!("Area decimals (m²)"), &mut state.prefs.area_precision);
     state.precision = state.prefs.precision;
+    let mut colour_request = None;
+    if !calibrating {
+        if Button::new(tl!("Appearance")).show(ui).clicked() {
+            state.appearance_open = !state.appearance_open;
+        }
+        if state.appearance_open {
+            colour_request = appearance_controls(
+                ui,
+                &mut state.prefs.appearance,
+                current.unwrap_or(Tool::Distance) == Tool::Distance,
+                &mut state.appearance_advanced,
+                &recent,
+            );
+        }
+    }
     if app.measurement != state.prefs {
         app.measurement = state.prefs;
         if !state.points.is_empty()
@@ -1063,7 +1106,67 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if export {
         export_csv(app);
     }
+    if let Some(request) = colour_request {
+        app.open_colour_picker(crate::colour_picker::PickerHost::App, request, |app, _, color| {
+            app.measurement.appearance.color = crate::comments::to_rgb(color);
+        });
+    }
 }
+
+/// Use the existing number field and swatch palette, not another set of annotation controls.
+fn appearance_number(ui: &mut egui::Ui, label: &str, value: &mut f64, range: std::ops::RangeInclusive<f64>, step: f64) {
+    let mut number = Some(*value);
+    Field::new(label.to_owned()).show(ui, |ui, _| {
+        NumberField::new(label.to_owned(), Bind::bound(&mut number)).range(range.clone()).step(step).show(ui);
+    });
+    if let Some(n) = number.filter(|n| range.contains(n)) {
+        *value = n;
+    }
+}
+
+fn appearance_controls(
+    ui: &mut egui::Ui,
+    appearance: &mut MeasurementAppearance,
+    distance: bool,
+    advanced: &mut bool,
+    recent: &crate::comments::RecentColours,
+) -> Option<ColorRequest> {
+    let pick = crate::comments::palette(ui, tl!("Colour"), Some(appearance.color), "measurement.appearance.colour", recent);
+    if let Some(color) = pick.picked {
+        appearance.color = color;
+    }
+    appearance_number(ui, tl!("Line thickness (pt)"), &mut appearance.width, 0.25..=3.0, 0.25);
+    appearance_number(ui, tl!("Text size (pt)"), &mut appearance.caption_size, 6.0..=24.0, 1.0);
+    if distance {
+        let endings = [
+            Entry::new(DimensionEnding::Tick, tl!("Architectural tick")),
+            Entry::new(DimensionEnding::OpenArrow, tl!("Open arrow")),
+            Entry::new(DimensionEnding::ClosedArrow, tl!("Closed arrow")),
+            Entry::new(DimensionEnding::None, tl!("None")),
+        ];
+        Field::new(tl!("Line endings")).show(ui, |ui, _| {
+            Select::new(tl!("Line endings"), Bind::bound(&mut appearance.ending), &endings).show(ui);
+        });
+        if Button::new(tl!("Dimension layout")).show(ui).clicked() {
+            *advanced = !*advanced;
+        }
+        if *advanced {
+            let placement = [Entry::new(false, tl!("Inline")), Entry::new(true, tl!("Above"))];
+            Segmented::new(tl!("Caption position"), Bind::bound(&mut appearance.above), &placement).show(ui);
+            appearance_number(ui, tl!("Dimension offset (pt)"), &mut appearance.offset, -72.0..=72.0, 1.0);
+            if appearance.offset != 0.0 {
+                appearance_number(ui, tl!("Extension (pt)"), &mut appearance.extension, 0.0..=12.0, 1.0);
+                appearance_number(ui, tl!("Gap (pt)"), &mut appearance.gap, 0.0..=6.0, 1.0);
+            }
+        }
+    }
+    if Button::new(tl!("Reset appearance")).show(ui).clicked() {
+        *appearance = MeasurementAppearance::default();
+    }
+    *appearance = appearance.sanitized();
+    pick.request
+}
+
 /// The saved measurements as the list's item source, keyed by position.
 struct MeasurementRows(usize);
 
