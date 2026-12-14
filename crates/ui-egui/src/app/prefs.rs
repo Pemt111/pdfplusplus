@@ -495,6 +495,7 @@ impl PdfCraftApp {
             if !(1.0..=20.0).contains(&prefs.sensitivity) {
                 prefs.sensitivity = 6.0;
             }
+            prefs.appearance = prefs.appearance.sanitized();
             self.measurement = prefs;
         }
         if let Some(units) = b.units {

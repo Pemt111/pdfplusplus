@@ -231,7 +231,7 @@ impl Edit {
             Edit::BookmarksFromTextStyles { .. } => Label::of("New bookmarks from text styles"),
             Edit::NumberPages { .. } => Label::of("Number pages"),
             // What was measured is part of the wording too, for the same reason.
-            Edit::AddMeasurement(m) => Label::of(match m.kind {
+            Edit::AddMeasurement(m) | Edit::AddStyledMeasurement(m, _) => Label::of(match m.kind {
                 pdfcraft_measure::Kind::Distance => "Measure distance",
                 pdfcraft_measure::Kind::Perimeter => "Measure perimeter",
                 pdfcraft_measure::Kind::Area => "Measure area",
@@ -275,6 +275,7 @@ impl Edit {
             Edit::SetMarkupRange { .. } => Label::of("Change marked text"),
             Edit::ResizeAnnotation { .. } => Label::of("Resize comment"),
             Edit::StyleAnnotation { .. }
+            | Edit::RestyleMeasurement { .. }
             | Edit::FillAnnotation { .. }
             | Edit::PartOpacity { .. }
             | Edit::FontSizeAnnotation { .. }

@@ -105,11 +105,39 @@ pub(super) fn inline_dimension(d: &Dict) -> bool {
     d.name(b"Subtype") == Some(b"Line") && d.name(b"CP") == Some(b"Inline") && d.contains(b"PCMeasureValue")
 }
 
+/// Only our measurement annotations may override the legacy caption size. Stored in PDF user space.
+pub(super) fn caption_size(d: &Dict) -> f64 {
+    if d.contains(b"PCMeasureValue") {
+        d.get(b"PCMeasureFontSize").and_then(Object::as_f64).filter(|size| *size > 0.0 && *size <= 24.0).unwrap_or(CAPTION_SIZE)
+    } else {
+        CAPTION_SIZE
+    }
+}
+
+/// Number of PDF user-space units per physical paper point for an explicitly styled measurement.
+pub(super) fn paper_unit(d: &Dict) -> f64 {
+    if d.contains(b"PCMeasureValue") {
+        d.get(b"PCMeasurePaperUnit").and_then(Object::as_f64).filter(|v| (1.0 / 75_000.0..=1.0).contains(v)).unwrap_or(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Legacy circular dimensions keep their previous caption path. Styled distance dimensions use
+/// the line layout even with an above-line caption.
+pub(super) fn dimension_caption(d: &Dict) -> bool {
+    inline_dimension(d)
+        || (d.name(b"Subtype") == Some(b"Line")
+            && d.contains(b"PCMeasureValue")
+            && d.contains(b"PCMeasureFontSize")
+            && matches!(d.get(b"Cap"), Some(Object::Bool(true))))
+}
+
 /// The caption a Line with `/Cap true` shows (ISO 32000-2 Table 178): its `/Contents`, else the
 /// plain text of its `/RC`, on one line and cut to [`MAX_CAPTION_CHARS`]. `None` without a
 /// caption. Inline dimensions use their measured value even if the comment was edited.
 pub(super) fn line_caption(d: &Dict) -> Option<String> {
-    if inline_dimension(d) {
+    if dimension_caption(d) {
         return d.get(b"PCMeasureValue")?.as_string().map(PdfString::to_text).filter(|v| v.chars().count() <= MAX_CAPTION_CHARS);
     }
     if !matches!(d.get(b"Cap"), Some(Object::Bool(true))) || d.contains(b"PCMeasureValue") {
@@ -242,7 +270,7 @@ pub(super) fn line_layout(d: &Dict, [a, b]: [(f64, f64); 2], w: f64) -> LineLayo
     let along = |t: f64| (p.0 + ux * t, p.1 + uy * t);
     let mut gap = None;
     if let Some(text) = line_caption(d) {
-        let size = CAPTION_SIZE;
+        let size = caption_size(d);
         let width = text_width(&text, size);
         // Reading direction, and "up" across it.
         let (tx, ty) = if ux < 0.0 || (ux == 0.0 && uy < 0.0) { (-ux, -uy) } else { (ux, uy) };
@@ -250,16 +278,17 @@ pub(super) fn line_layout(d: &Dict, [a, b]: [(f64, f64); 2], w: f64) -> LineLayo
         let co = nums(d, b"CO").filter(|c| c.len() == 2).unwrap_or_default();
         let h = line_length(co.first().copied());
         let v = line_length(co.get(1).copied());
-        let top = d.name(b"CP") == Some(b"Top") || (inline_dimension(d) && len < width + 16.0);
+        let point = paper_unit(d);
+        let top = d.name(b"CP") == Some(b"Top") || (inline_dimension(d) && len < width + 16.0 * point);
         // The caption's centre, as a distance along the line from `p`.
         let centre = len / 2.0 + h * (tx * ux + ty * uy);
         let mid = along(centre);
         // Baseline across the line: on top of it, or with the text centred on it.
-        let base = if top { w.max(0.0) / 2.0 + 2.0 + v } else { v - size * 0.35 };
+        let base = if top { w.max(0.0) / 2.0 + 2.0 * point + v } else { v - size * 0.35 };
         let origin = (mid.0 - tx * width / 2.0 + vx * base, mid.1 - ty * width / 2.0 + vy * base);
         out.caption = Some((text, [tx, ty, -ty, tx, origin.0, origin.1]));
         if !top && v.abs() < size / 2.0 {
-            let half = width / 2.0 + 2.0;
+            let half = width / 2.0 + 2.0 * point;
             gap = Some(((centre - half).clamp(0.0, len), (centre + half).clamp(0.0, len)));
         } else if !top {
             let reach = v - v.signum() * size * 0.4;

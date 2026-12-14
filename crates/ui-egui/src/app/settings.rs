@@ -120,10 +120,19 @@ pub struct MeasurementPrefs {
     pub snap_enabled: bool,
     pub snaps: pdfcraft_engine::measure::snap::SnapOptions,
     pub sensitivity: f64,
+    pub appearance: pdfcraft_engine::measure::MeasurementAppearance,
 }
 impl Default for MeasurementPrefs {
     fn default() -> Self {
-        Self { metres: false, precision: 0, area_precision: 2, snap_enabled: false, snaps: Default::default(), sensitivity: 6.0 }
+        Self {
+            metres: false,
+            precision: 0,
+            area_precision: 2,
+            snap_enabled: false,
+            snaps: Default::default(),
+            sensitivity: 6.0,
+            appearance: Default::default(),
+        }
     }
 }
 
