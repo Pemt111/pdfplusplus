@@ -894,3 +894,51 @@ fn saved_distance_has_one_upright_inline_caption() {
         }
     }
 }
+
+#[test]
+fn styled_measurement_preserves_geometry_and_renders_caption() {
+    let mut d = fixture("", "/UserUnit 2", &[]);
+    let m = new(Kind::Distance, vec![[40.0, 50.0], [160.0, 50.0]]);
+    let appearance = MeasurementAppearance {
+        width: 2.0,
+        caption_size: 18.0,
+        above: true,
+        offset: -12.0,
+        gap: 2.0,
+        ..Default::default()
+    };
+    let expected = reading(m.kind, &m.points, &m.scale).unwrap();
+    let index = add_styled(&mut d, &m, appearance, &Meta::default()).unwrap();
+    let (_, dict) = annot(&d, 0, index).unwrap();
+    let ends = dict.get(b"LE").unwrap().as_array().unwrap();
+    assert!(ends.iter().all(|end| end.as_name() == Some(&b"Slash"[..])));
+    close(dict.get(b"LL").unwrap().as_f64().unwrap(), -5.0);
+    close(dict.get(b"LLO").unwrap().as_f64().unwrap(), 1.0);
+    close(dict.get(b"PCMeasureFontSize").unwrap().as_f64().unwrap(), 9.0);
+    let border = dict.get(b"BS").unwrap().as_dict().unwrap();
+    close(border.get(b"W").unwrap().as_f64().unwrap(), 1.0);
+    let ap = d.resolve(dict.get(b"AP").unwrap());
+    let normal = d.resolve(ap.as_dict().unwrap().get(b"N").unwrap());
+    let Object::Stream(stream) = normal.as_ref() else { panic!("appearance missing") };
+    let stream = String::from_utf8(stream.decoded().unwrap()).unwrap();
+    assert!(stream.contains("/Helv 9 Tf"), "{stream}");
+    assert_eq!(stream.matches(" Tj").count(), 1, "{stream}");
+    let reopened = Document::open(Arc::new(write_full(&d, &SaveOptions::default()).unwrap())).unwrap();
+    let saved = &list(&reopened).measurements[0];
+    assert_eq!(saved.points, m.points);
+    close(saved.reading.value, expected.value);
+}
+
+#[test]
+fn invalid_measurement_appearance_is_rejected_before_creation() {
+    let mut d = fixture("", "", &[]);
+    let m = new(Kind::Distance, vec![[40.0, 50.0], [160.0, 50.0]]);
+    for appearance in [
+        MeasurementAppearance { width: 100.0, ..Default::default() },
+        MeasurementAppearance { caption_size: f64::NAN, ..Default::default() },
+        MeasurementAppearance { offset: 2.0, gap: 2.0, ..Default::default() },
+    ] {
+        assert!(add_styled(&mut d, &m, appearance, &Meta::default()).is_err());
+        assert!(list(&d).measurements.is_empty());
+    }
+}
