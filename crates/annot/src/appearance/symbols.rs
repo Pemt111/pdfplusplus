@@ -114,6 +114,15 @@ pub(super) fn caption_size(d: &Dict) -> f64 {
     }
 }
 
+/// Number of PDF user-space units per physical paper point for an explicitly styled measurement.
+pub(super) fn paper_unit(d: &Dict) -> f64 {
+    if d.contains(b"PCMeasureValue") {
+        d.get(b"PCMeasurePaperUnit").and_then(Object::as_f64).filter(|v| (1.0 / 75_000.0..=1.0).contains(v)).unwrap_or(1.0)
+    } else {
+        1.0
+    }
+}
+
 /// Legacy circular dimensions keep their previous caption path. Styled distance dimensions use
 /// the line layout even with an above-line caption.
 pub(super) fn dimension_caption(d: &Dict) -> bool {
@@ -269,16 +278,17 @@ pub(super) fn line_layout(d: &Dict, [a, b]: [(f64, f64); 2], w: f64) -> LineLayo
         let co = nums(d, b"CO").filter(|c| c.len() == 2).unwrap_or_default();
         let h = line_length(co.first().copied());
         let v = line_length(co.get(1).copied());
-        let top = d.name(b"CP") == Some(b"Top") || (inline_dimension(d) && len < width + 16.0);
+        let point = paper_unit(d);
+        let top = d.name(b"CP") == Some(b"Top") || (inline_dimension(d) && len < width + 16.0 * point);
         // The caption's centre, as a distance along the line from `p`.
         let centre = len / 2.0 + h * (tx * ux + ty * uy);
         let mid = along(centre);
         // Baseline across the line: on top of it, or with the text centred on it.
-        let base = if top { w.max(0.0) / 2.0 + 2.0 + v } else { v - size * 0.35 };
+        let base = if top { w.max(0.0) / 2.0 + 2.0 * point + v } else { v - size * 0.35 };
         let origin = (mid.0 - tx * width / 2.0 + vx * base, mid.1 - ty * width / 2.0 + vy * base);
         out.caption = Some((text, [tx, ty, -ty, tx, origin.0, origin.1]));
         if !top && v.abs() < size / 2.0 {
-            let half = width / 2.0 + 2.0;
+            let half = width / 2.0 + 2.0 * point;
             gap = Some(((centre - half).clamp(0.0, len), (centre + half).clamp(0.0, len)));
         } else if !top {
             let reach = v - v.signum() * size * 0.4;
