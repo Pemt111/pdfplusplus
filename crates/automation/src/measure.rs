@@ -47,7 +47,7 @@ impl Automation {
         let (page, points) = self.measurement_points(a)?;
         let at = points.first().copied().ok_or_else(|| failed("measurement needs points"))?;
         let scale = self.doc(a)?.measurement_scale(page, at).map_err(failed)?;
-        let edit = Edit::AddMeasurement(NewMeasurement {
+        let measurement = NewMeasurement {
             page,
             kind,
             points,
@@ -55,9 +55,38 @@ impl Automation {
             style: Style { color: [0.0, 0.47, 0.84], ..Style::default() },
             label: a.opt_str("label")?.unwrap_or("").into(),
             author: a.opt_str("author")?.unwrap_or(super::comments::DEFAULT_AUTHOR).into(),
-        });
+        };
+        let edit = match a.get("appearance") {
+            Some(value) => {
+                let appearance = serde_json::from_value::<measure::MeasurementAppearance>(value.clone()).map_err(failed)?;
+                Edit::AddStyledMeasurement(measurement, appearance)
+            }
+            None => Edit::AddMeasurement(measurement),
+        };
         self.apply(a, edit)
     }
+
+    pub(crate) fn measurement_appearance(&mut self, a: &Args) -> Result<Value> {
+        let page = self.page(a)?;
+        let index = a.opt_int("index")?.and_then(|n| usize::try_from(n).ok()).and_then(|n| n.checked_sub(1))
+            .ok_or_else(|| ToolError::InvalidArgs("index must be 1 or more".into()))?;
+        let (kind, current) = self.doc(a)?.measurement_appearance(page, index).map_err(failed)?;
+        let Some(changes) = a.get("appearance") else {
+            return Ok(json!({"kind":kind.name(),"appearance":current}));
+        };
+        let mut value = serde_json::to_value(current).map_err(failed)?;
+        let fields = changes.as_object().ok_or_else(|| ToolError::InvalidArgs("appearance must be an object".into()))?;
+        let target = value.as_object_mut().ok_or_else(|| failed("invalid measurement appearance"))?;
+        for (key, v) in fields {
+            if !target.contains_key(key) {
+                return Err(ToolError::InvalidArgs(format!("unknown appearance property {key}")));
+            }
+            target.insert(key.clone(), v.clone());
+        }
+        let appearance = serde_json::from_value::<measure::MeasurementAppearance>(value).map_err(failed)?;
+        self.apply(a, Edit::RestyleMeasurement { page, index, appearance })
+    }
+
     pub(crate) fn measurement_info(&self, a: &Args) -> Result<Value> {
         let (page, points) = self.measurement_points(a)?;
         let kind = Kind::from_name(a.opt_str("type")?.unwrap_or("distance"))
