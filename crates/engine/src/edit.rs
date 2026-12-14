@@ -163,6 +163,8 @@ pub enum Edit {
     AddMeasurement(measure::NewMeasurement),
     /// Add a calibrated measurement with explicit paper-space appearance.
     AddStyledMeasurement(measure::NewMeasurement, measure::MeasurementAppearance),
+    /// Change a measurement's appearance without changing its geometry or scale.
+    RestyleMeasurement { page: usize, index: usize, appearance: measure::MeasurementAppearance },
     /// Store a drawing scale for a rectangular viewport (PDF user space).
     SetMeasurementScale {
         page: usize,
