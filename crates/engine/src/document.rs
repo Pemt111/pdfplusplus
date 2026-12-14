@@ -394,6 +394,11 @@ impl Document {
         let e = self.editor.as_ref().ok_or("the document can't be read")?;
         Ok(measure::list(&e.cos))
     }
+    /// The saved appearance of a supported measurement, for the explicit restyle action.
+    pub fn measurement_appearance(&self, page: usize, index: usize) -> Result<(measure::Kind, measure::MeasurementAppearance), String> {
+        let e = self.editor.as_ref().ok_or("the document can't be read")?;
+        measure::appearance_at(&e.cos, page, index).map_err(|e| e.to_string())
+    }
     /// The document's measurement groups and the measurements in each.
     pub fn measurement_groups(&self) -> Result<measure::groups::Groups, String> {
         let e = self.editor.as_ref().ok_or("the document can't be read")?;
