@@ -1,6 +1,6 @@
 # PDF++ · Slice 2 — Measurement workflow
 
-**Build plan for review** · Starts from Slice 0 on main. No Slice 1 dependency.
+**Build plan** · Starts from Slice 0 on main. No Slice 1 dependency.
 
 ## The workflow to optimise
 
@@ -8,22 +8,22 @@ Open a roof plan. Click **Calibrate**, pick the ends of a dimension marked 6000,
 
 The app remembers how Peter likes to measure. The drawing owns its scale. Opening a different job must never inherit the previous job's calibration.
 
-## Proposed defaults
+## Defaults
 
-These are starting choices for discussion. Preserve the existing measurement tools and keep the common path short.
+Preserve the existing measurement tools and keep the common path short.
 
 | Setting | First run | Scope |
 |---|---|---|
 | Distance and perimeter | mm, 0 decimal places | User preference |
 | Area | m², 2 decimal places | User preference |
 | Known length entry | mm, explicit unit beside the field | Calibration only |
-| Snapping | On, existing target types, 6 screen pixels | User preference |
+| Snapping | Off, existing target types, 6 screen pixels | User preference |
 | Calibration extent | Current page, with an advanced region option | PDF viewport |
 | After calibration | Resume the last measurement tool, otherwise Distance | Current session |
 
 Keep **mm** and **m** readily available. Preserve access to other supported units. Changing length units must convert the value. A 6000 mm span becomes 6 m. Do not change print settings, page sizes or unrelated app units. A drawing's scale factor is independent of display precision.
 
-## What exists today
+## Starting point before Slice 2
 
 - `crates/ui-egui/src/tools/measure_ui.rs` already owns the panel, pointer handling, snapping, scale fields and pending edits. The two-point tool fills the paper distance and cancels. The user still has to navigate the other fields. Ratio selection applies immediately and forces metres. The initial view starts in inches with two decimals.
 - `crates/measure/src/lib.rs` already has `Scale::calibrate`, `Scale::ratio`, reading calculations and viewport lookup. The fallback uses two decimals. The last matching viewport wins, so a new full-page scale can mask an existing detail scale.
@@ -81,4 +81,4 @@ Extend existing measurement tests in `crates/measure/src/tests.rs`, the UI modul
 
 ## Scope boundary
 
-Slice 2 ends when calibration, repeated measurements and preference restoration work together. Leave leader controls, ticks, independent text size, offsets and saved appearance presets for Slice 3. No batch calibration across sheets or changes to the general annotation editor.
+New distance labels sit upright at the midpoint of the leader in preview and saved PDFs, with a gap in the stroke. Slice 2 ends when calibration, repeated measurements and preference restoration work together. Leave leader controls, ticks, independent text size, offsets and saved appearance presets for Slice 3. No batch calibration across sheets or changes to the general annotation editor.

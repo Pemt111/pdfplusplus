@@ -180,6 +180,7 @@ impl PdfCraftApp {
             full_screen_fill: Some(self.full_screen_fill),
             full_screen_escape_exits: Some(self.full_screen_escape_exits),
             units: Some(self.units),
+            measurement: Some(self.measurement),
             show_page_boxes: Some(self.show_page_boxes),
             always_default_view: Some(self.always_default_view),
             show_form_field_reminder: Some(self.show_form_field_reminder),
@@ -483,6 +484,18 @@ impl PdfCraftApp {
         }
         if let Some(exits) = b.full_screen_escape_exits {
             self.full_screen_escape_exits = exits;
+        }
+        if let Some(mut prefs) = b.measurement {
+            if prefs.precision > 6 {
+                prefs.precision = 0;
+            }
+            if prefs.area_precision > 6 {
+                prefs.area_precision = 2;
+            }
+            if !(1.0..=20.0).contains(&prefs.sensitivity) {
+                prefs.sensitivity = 6.0;
+            }
+            self.measurement = prefs;
         }
         if let Some(units) = b.units {
             self.units = units;

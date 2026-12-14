@@ -551,13 +551,15 @@ pub fn add(doc: &mut Document, new: &NewMeasurement, meta: &Meta) -> Result<usiz
         let start = if new.kind == Kind::Radius { "None" } else { "OpenArrow" };
         d.set(b"LE".to_vec(), Object::Array(vec![Object::name(start), Object::name("OpenArrow")]));
         d.set(b"Cap".to_vec(), Object::Bool(true));
-        d.set(b"CP".to_vec(), Object::name("Top"));
+        d.set(b"CP".to_vec(), Object::name(if new.kind == Kind::Distance { "Inline" } else { "Top" }));
     }
     if circle::is_circular(new.kind) {
         d.set(b"PCMeasurePoints".to_vec(), circle::points_object(&new.points));
     }
     // Leave room for the readable numeric caption above the geometry.
-    if let Some(rect) = d.get(b"Rect").and_then(Object::as_array) {
+    if new.kind != Kind::Distance
+        && let Some(rect) = d.get(b"Rect").and_then(Object::as_array)
+    {
         let values: Option<Vec<f64>> = rect.iter().map(Object::as_f64).collect();
         if let Some(v) = values.filter(|v| v.len() == 4) {
             let width = (info.label.len() as f64 * 6.0).max(40.0);
@@ -837,6 +839,24 @@ fn scale_on(doc: &Document, p: &pdfcraft_model::Page, at: Point, per_point: f64,
     }
     Scale::new(p.user_unit(doc) * per_point, unit, 2)
 }
+/// Whether the topmost scale covers the entire visible sheet. A smaller viewport
+/// means a new whole-sheet scale would hide detail scales. None means paper size.
+pub fn whole_page_scale(doc: &Document, index: usize, bounds: [f64; 4]) -> Result<Option<bool>> {
+    let p = page(doc, index)?;
+    let Some(vp) = p.dict.get(b"VP") else { return Ok(None) };
+    let array = doc.resolve(vp);
+    let entries = array.as_array().ok_or_else(|| invalid("invalid page viewports"))?;
+    let Some(last) = entries.last() else { return Ok(None) };
+    let last = doc.resolve(last);
+    let rect = last.as_dict().and_then(|d| d.get(b"BBox")).ok_or_else(|| invalid("invalid viewport bounds"))?;
+    let rect = doc.resolve(rect);
+    let Some([a, b, c, d]) = rect.as_array().map(|v| v.as_slice()) else { return Err(invalid("invalid viewport bounds")) };
+    let num = |v: &Object| doc.resolve(v).as_f64().ok_or_else(|| invalid("invalid viewport bounds"));
+    let (x, y, r, t) = (num(a)?, num(b)?, num(c)?, num(d)?);
+    let [left, bottom, right, top] = bounds;
+    Ok(Some(x.min(r) <= left && y.min(t) <= bottom && x.max(r) >= right && y.max(t) >= top))
+}
+
 /// Add a named rectangular viewport. Existing viewports are preserved in drawing order.
 pub fn set_scale(doc: &mut Document, page_index: usize, bbox: [f64; 4], name: &str, scale: &Scale) -> Result<()> {
     check_points(&[[bbox[0], bbox[1]], [bbox[2], bbox[3]]])?;
@@ -858,11 +878,10 @@ pub fn set_scale(doc: &mut Document, page_index: usize, bbox: [f64; 4], name: &s
     d.set(b"Name".to_vec(), PdfString::text(name));
     d.set(b"Measure".to_vec(), Object::Dict(scale.dictionary()?));
     list.push(Object::Dict(d));
-    // An indirect /VP array stays indirect (it may be shared); otherwise the page holds it.
-    match vp.and_then(Object::as_ref) {
-        Some(r) => doc.set(r, Object::Array(list)),
-        None => doc.update_dict(p.obj, |d| d.set(b"VP".to_vec(), Object::Array(list))).map_err(|e| invalid(&e.to_string()))?,
-    }
+    // A shared indirect array belongs to other sheets too. Give this page its own copy.
+    let array = Object::Array(list);
+    let value = if vp.and_then(Object::as_ref).is_some() { Object::Ref(doc.add(array)) } else { array };
+    doc.update_dict(p.obj, |d| d.set(b"VP".to_vec(), value)).map_err(|e| invalid(&e.to_string()))?;
     Ok(())
 }
 pub fn csv(measurements: &[Measurement]) -> String {

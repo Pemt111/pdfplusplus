@@ -93,7 +93,7 @@ pub(crate) struct PageToolCx<'a> {
     /// Full screen shows the pages: the presenter's keys reach it through the running tool.
     pub(crate) presenting: bool,
     /// The measuring units.
-    pub(crate) units: crate::units::Unit,
+    pub(crate) measurement: crate::settings::MeasurementPrefs,
     /// The user's navigation choices, which the Hand and Zoom tools read.
     pub(crate) navigation: NavigationOptions,
     /// The app's Host, which the tools that run background jobs build their queues from (L-135).
@@ -365,7 +365,10 @@ pub(crate) fn page_tool<'a>(
             session.marquee_zoom.options = options;
             Arm::MarqueeZoom(&mut session.marquee_zoom)
         }
-        QuickTool::Measure(t) => Arm::Measure(MeasureTool::new(&mut session.measure, cx.doc, map, t, cx.units, cx.author, cx.host, cx.wake.clone())),
+        QuickTool::Measure(t) => {
+            session.measure.prefs = cx.measurement;
+            Arm::Measure(MeasureTool::new(&mut session.measure, cx.doc, map, t, cx.author, cx.host, cx.wake.clone()))
+        }
         QuickTool::Crop => Arm::Crop(CropTool::new(cx.can_crop, &mut session.box_drag, cx.pages, cx.rotation, size)),
         QuickTool::EnhanceCamera => Arm::Camera(CameraTool::new(cx.can_modify, cx.pages, press)),
         // A Fill & Sign tool runs the comments tool over its placing: its own marks already placed are picked up,

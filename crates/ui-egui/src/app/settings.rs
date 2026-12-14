@@ -79,6 +79,7 @@ impl Print {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Behavior {
+    pub measurement: Option<MeasurementPrefs>,
     pub default_page_gaps: Option<bool>,
     /// Full screen fills the screen with one page at a time (off keeps the page display).
     pub full_screen_fill: Option<bool>,
@@ -107,6 +108,23 @@ pub struct Behavior {
     pub fill_text_border_color: Option<[f64; 3]>,
     /// JSON text: the Redact defaults.
     pub redact_prefs: Option<String>,
+}
+
+/// Display and targeting preferences only. Calibration belongs to the PDF.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MeasurementPrefs {
+    pub metres: bool,
+    pub precision: u8,
+    pub area_precision: u8,
+    pub snap_enabled: bool,
+    pub snaps: pdfcraft_engine::measure::snap::SnapOptions,
+    pub sensitivity: f64,
+}
+impl Default for MeasurementPrefs {
+    fn default() -> Self {
+        Self { metres: false, precision: 0, area_precision: 2, snap_enabled: false, snaps: Default::default(), sensitivity: 6.0 }
+    }
 }
 
 impl Behavior {
@@ -652,6 +670,7 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             full_screen_fill: r.bool("full_screen_fill"),
             full_screen_escape_exits: r.bool("full_screen_escape_exits"),
             units: r.typed("units"),
+            measurement: r.typed("measurement"),
             show_page_boxes: r.bool("show_page_boxes"),
             always_default_view: r.bool("always_default_view"),
             show_form_field_reminder: r.bool("show_form_field_reminder"),

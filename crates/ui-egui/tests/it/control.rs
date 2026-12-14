@@ -1450,6 +1450,7 @@ fn measurement_tools_draw_live_calibrate_save_and_export() {
     // The CSV's Save pick is the only picker the test meets; the script answers it.
     let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![csv.clone()])]));
     let (mut h, c) = harness_with_files(1, files.clone());
+    h.state_mut().measurement.metres = true;
     let doc = h.state().views[0].id;
     h.set_option("zoom", "100").unwrap();
     ok(&mut h, &c, "ui.command", json!({"id":"measure.scale"}));
@@ -1497,11 +1498,21 @@ fn measurement_tools_draw_live_calibrate_save_and_export() {
     // The file service keeps what it is given in memory; a writer that went to the disk instead
     // left the file in the folder.
     let written = files.file(&csv).or_else(|| std::fs::read(&csv).ok()).expect("the CSV was written where the pick said");
-    assert!(String::from_utf8(written).unwrap().contains("m^2"));
-    h.set_option("quick", "measure-calibrate").unwrap();
+    assert!(String::from_utf8(written).unwrap().contains("m²"));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Calibrate").click_accesskit();
+    h.run_steps(3);
     click(&mut h, &c, 30.0, 50.0);
     click(&mut h, &c, 130.0, 50.0);
-    assert!((h.state().views[0].session.measure.drawing_points - 100.0).abs() < 0.01);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Known length (mm)");
+    assert!(field.is_focused(), "Known length needs keyboard focus");
+    h.event(egui::Event::Text("6000".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let document = h.state().session.get(doc).unwrap();
+    assert_eq!(document.measurements().unwrap().measurements.len(), 3);
+    let actual = document.measurement_scale(0, [20.0, 20.0]).unwrap();
+    assert!((actual.x - 0.06).abs() < 1e-5, "{actual:?}, {:?}", h.state().views[0].session.measure.error);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1549,7 +1560,7 @@ fn a_1_to_50_scale_in_millimetres_measures_a_10_mm_line_as_500_mm() {
 }
 
 #[test]
-fn a_plan_scale_picked_or_typed_applies_at_once() {
+fn a_plan_scale_picked_or_typed_applies_when_confirmed() {
     use pdfcraft_engine::measure::{self, Kind};
     let (mut h, c) = harness_pages(1);
     let doc = h.state().views[0].id;
@@ -1563,17 +1574,20 @@ fn a_plan_scale_picked_or_typed_applies_at_once() {
         let scale = h.state().session.get(doc).unwrap().measurement_scale(0, line[0]).unwrap();
         (measure::reading(Kind::Distance, &line, &scale).unwrap().label, scale.ratio)
     };
-    // Picked from the common scales: no Apply click.
+    let initial = read(&h);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Common scales").click();
     h.run_steps(2);
     h.get_by_label("1:200").click_accesskit();
     h.run_steps(3);
-    assert_eq!(read(&h), ("12.00 m".to_string(), "1 mm = 0.2 m".to_string()));
-    // Typed, in the other notations; leaving the field applies.
+    assert_eq!(read(&h), initial);
+    h.get_by_label("Apply scale").click_accesskit();
+    h.run_steps(3);
+    assert_eq!(read(&h), ("12000 mm".to_string(), "1 mm = 200 mm".to_string()));
+    // Typed, in the other notations; Enter applies.
     fn field<'a>(h: &'a Harness<'static, PdfCraftApp>) -> egui_kittest::Node<'a> {
         h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Drawing scale")
     }
-    for (typed, label) in [("1/50", "3.00 m"), ("1:100", "6.00 m")] {
+    for (typed, label) in [("1/50", "3000 mm"), ("1:100", "6000 mm")] {
         field(&h).click();
         h.run_steps(1);
         h.state_mut().views[0].session.measure.ratio_text.clear();
@@ -2171,4 +2185,24 @@ fn format_text_size_field_keeps_room_for_its_value() {
     assert!(size.width() >= 64.0, "the size field is {} wide: {size:?}", size.width());
     let align = h.get_by_label_contains("Alignment").rect();
     assert!(align.max.x <= 330.0, "the alignment menu stays inside the pane: {align:?}");
+}
+
+#[test]
+fn measurement_tools_restore_user_preferences_without_a_scale() {
+    let (mut h, c) = harness_pages(1);
+    assert!(!h.state().measurement.snap_enabled);
+    ok(&mut h, &c, "ui.command", json!({"id":"measure.distance"}));
+    h.run_steps(3);
+    h.get_by_label("Snap to drawing").click_accesskit();
+    h.run_steps(3);
+    assert!(h.state().measurement.snap_enabled);
+    h.state_mut().measurement.metres = true;
+    h.state_mut().measurement.precision = 3;
+    h.state_mut().measurement.sensitivity = 9.;
+    let saved = h.state().settings_snapshot();
+    let (mut other, _) = harness_pages(1);
+    other.state_mut().apply_settings(&saved);
+    assert_eq!(h.state().measurement, other.state().measurement);
+    let doc = other.state().session.get(other.state().views[0].id).unwrap();
+    assert_eq!(doc.whole_page_scale(0, [0., 0., 200., 300.]).unwrap(), None);
 }
