@@ -1,16 +1,15 @@
 //! The view rail: the end slot's column of view controls (dock side, page display, rotation, fit, zoom, page
 //! stepping, history and the page box) for the active document.
 
-use craft::behavior::kurbo::Size;
-use craft::behavior::{DockSide, IconId};
+use craft::behavior::{DockSide, IconId, NumberCodec};
 use craft::pages::PageDisplay;
 use craft::theme::TypeRole;
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::Text;
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::runtime::{env::Env, focus};
-use craft::ui::text::{TextField, ZoomField, ZoomScale};
+use craft::ui::runtime::{env::{Env, UnitKind}, focus};
+use craft::ui::text::{NumberField, TextField};
 use egui::Ui;
 
 use crate::PdfCraftApp;
@@ -37,8 +36,9 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     let Some(view) = app.views.get_mut(index) else { return };
     let current = view.current();
     // Without a current page there is nothing to view or zoom.
-    let Some(page) = doc.info.pages.get(current) else { return };
-    let page_size = Size::new(f64::from(page.width.max(1.0)), f64::from(page.height.max(1.0)));
+    if doc.info.pages.get(current).is_none() {
+        return;
+    }
 
     if top {
         // Keep the way back in the visible start of the row even at a narrow window width.
@@ -104,9 +104,20 @@ fn controls(app: &mut PdfCraftApp, ui: &mut Ui, top: bool) {
     let zoom_width = if top { field_size.x * 1.75 } else { ui.available_width() };
     let zoom_size = egui::vec2(zoom_width, field_size.y);
     let (zoom_rect, _) = ui.allocate_exact_size(zoom_size, egui::Sense::hover());
-    let field = ZoomField::new("Zoom", view.canvas_view(), page_size).scale(ZoomScale::Points).show_at(ui, zoom_rect);
-    if let Some(edited) = field.view.committed() {
-        view.apply_canvas_view(edited);
+    let range = craft::pages::ZOOM_RANGE;
+    let codec = NumberCodec::new(Env::of(ui).units().reader(Some(UnitKind::Percent)), 0).zoom_typing().signed_zoom();
+    let canvas = view.canvas_view();
+    let field = NumberField::new("Zoom", Bind::given(canvas.map(|_| (view.zoom() * 100.0).round())))
+        .codec(codec)
+        .unit_kind(UnitKind::Percent)
+        .range(*range.start() * 100.0..=*range.end() * 100.0)
+        .step(1.0)
+        .commit_decimals(0)
+        .enabled(canvas.is_some())
+        .show_at(ui, zoom_rect);
+    if let (Some(mut edited), Some(Some(percent))) = (canvas, field.edit.events.committed()) {
+        edited.zoom = *percent / 100.0;
+        view.apply_canvas_view(&edited);
     }
 
     IconButton::command(IconId::new("zoom_in"), "view.zoom.in").show(ui);
