@@ -60,6 +60,30 @@ fn measure_schema() -> Value {
     )
 }
 
+fn measurement_appearance_schema() -> Value {
+    json!({
+        "type":"object",
+        "properties":{
+            "color":{"type":"array","items":{"type":"number","minimum":0,"maximum":1},"minItems":3,"maxItems":3},
+            "width":{"type":"number","minimum":0.25,"maximum":3},
+            "caption_size":{"type":"number","minimum":6,"maximum":24},
+            "ending":{"type":"string","enum":["tick","open_arrow","closed_arrow","none"]},
+            "above":{"type":"boolean"},
+            "offset":{"type":"number","minimum":-72,"maximum":72},
+            "extension":{"type":"number","minimum":0,"maximum":12},
+            "gap":{"type":"number","minimum":0,"maximum":6}
+        },
+        "additionalProperties":false
+    })
+}
+
+fn styled_measure_schema() -> Value {
+    schema(
+        json!({"doc":doc(),"page":{"type":"integer","minimum":1},"points":measure_points(),"label":{"type":"string","maxLength":512},"author":{"type":"string","maxLength":512},"appearance":measurement_appearance_schema()}),
+        &["doc", "page", "points"],
+    )
+}
+
 fn color() -> Value {
     json!({ "type": "string", "description": "#RRGGBB or a name: yellow, red, orange, green, blue, purple, pink, black, gray, white." })
 }
@@ -969,11 +993,11 @@ pub fn tools() -> Vec<ToolDef> {
             .cmd("edit.remove_links")
             .with(schema(json!({ "doc": doc(), "pages": pages("whose links to remove (default: all)") }), &["doc"])),
         t("measure_distance", "Measure distance", "Add an undoable two-point distance annotation using the scale of the first point's viewport.")
-            .cmd("measure.distance").with(measure_schema()),
+            .cmd("measure.distance").with(styled_measure_schema()),
         t("measure_perimeter", "Measure perimeter", "Add an undoable connected-line length annotation. To include a closing edge, repeat the first point at the end.")
-            .cmd("measure.perimeter").with(measure_schema()),
+            .cmd("measure.perimeter").with(styled_measure_schema()),
         t("measure_area", "Measure area", "Add an undoable area annotation from a simple polygon. The last edge closes automatically.")
-            .cmd("measure.area").with(measure_schema()),
+            .cmd("measure.area").with(styled_measure_schema()),
         t("measure_angle", "Measure angle", "Add an undoable angle annotation: points are an arm end, the apex and the other arm end, plus an optional fourth point whose distance from the apex sets the arc radius (the arc stays in the smaller wedge, so it passes through that point only when the point lies inside it; default: half the shorter arm, at least 20 user units). The value is in degrees and ignores the scale; an angle under 0.05°, which would be labelled 0.0°, is refused. The saved polyline draws both arms and the arc.")
             .with(measure_schema()),
         t("measure_radius", "Measure radius", "Add an undoable radius annotation for the circle that best fits three or more points picked on it (Taubin fit, refined). The line runs from the centre to the rim; the scale's X and Y must agree.")
@@ -982,6 +1006,8 @@ pub fn tools() -> Vec<ToolDef> {
             .with(measure_schema()),
         t("measure_info", "Read a measurement", "Calculate a live distance, perimeter, area, angle between two arms, radius or diameter, deltas, angle and scale without adding an annotation. Incomplete paths are allowed; a radius or diameter needs three points on the circle and also reports the fitted centre and residual.")
             .ro().cmd("measure.info").with(schema(json!({"doc":doc(),"page":{"type":"integer","minimum":1},"points":measure_points(),"type":{"type":"string","enum":["distance","perimeter","area","angle","radius","diameter"]}}), &["doc","page","points"])),
+        t("measure_appearance", "Read or change measurement appearance", "Read the selected measurement's actual style, or explicitly restyle it with the supplied fields (paper points, unchanged geometry and scale). Only supported authored distance, perimeter and area annotations can be edited.")
+            .with(schema(json!({"doc":doc(),"page":{"type":"integer","minimum":1},"index":{"type":"integer","minimum":1},"appearance":measurement_appearance_schema()}), &["doc","page","index"])),
         t("measure_list", "List measurements", "Saved measurement annotations with calculated values, scale and vertices in display coordinates. Measurements with unsupported imported formats (compound or fractional units, non-rectilinear scales) or invalid geometry are listed under unsupported with a reason.")
             .ro().with(schema(json!({"doc":doc(),"page":{"type":"integer","minimum":1}}), &["doc"])),
         t("measure_scale", "Set or read a measurement scale", "Read the scale at a point, or add a rectangular viewport using a ratio (page_distance in page_unit on the page = distance in unit, e.g. 1 mm = 50 mm for a 1:50 plan; page_unit defaults to unit), units_per_point or two calibration points and their real-world distance. Existing measurements retain their original scales. Undoable.")
