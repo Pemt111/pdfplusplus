@@ -10,7 +10,7 @@ use craft::ui::{
     buttons::Button,
     canvas::{CanvasTool, ToolAction, ToolClaims, ToolContext, ToolKey, ToolPath, ToolPointer},
     choice::{Checkbox, Segmented},
-    contract::{Bind, CollectionEvent, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _},
+    contract::{Bind, CollectionEvent, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing},
     form::{Field, SliderField},
     list::{List, ListRow},
     notices::Notice,
@@ -98,6 +98,8 @@ pub struct MeasureView {
     scope: Option<bool>,
     replace_regions: bool,
     scale_status: String,
+    inline_scale: Option<String>,
+    inline_scale_focus: bool,
     /// The page side of the drawing scale, in its page unit ([`page_unit_of`]).
     pub drawing_points: f64,
     pub real_distance: f64,
@@ -145,6 +147,8 @@ impl Default for MeasureView {
             scope: None,
             replace_regions: false,
             scale_status: String::new(),
+            inline_scale: None,
+            inline_scale_focus: false,
             drawing_points: 1.0,
             real_distance: 1.0,
             unit: "mm".into(),
@@ -836,6 +840,8 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             state.whole_page = true;
         }
         state.seeded_page = Some(seed);
+        state.inline_scale = None;
+        state.inline_scale_focus = false;
         state.replace_regions = false;
         state.scope = None;
         state.scale_status = tl!("Paper size only · Calibrate").into();
@@ -870,8 +876,50 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             };
         }
     }
-    Notice::new(Tone::Neutral, state.scale_status.clone()).show(ui);
     let calibrating = current == Some(Tool::Calibrate);
+    let mut inline_ratio = None;
+    // Regional or non-editable documents retain the existing explicit scale settings workflow.
+    if calibrating || state.scope == Some(false) || !doc.allows_annotation() {
+        state.inline_scale = None;
+        state.inline_scale_focus = false;
+        Notice::new(Tone::Neutral, state.scale_status.clone()).show(ui);
+    } else if let Some(draft) = &mut state.inline_scale {
+        let field = TextField::new(tl!("Drawing scale"), Bind::bound(draft)).select_on_focus().submits();
+        let field = if state.inline_scale_focus && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            field.request_focus(craft::ui::runtime::focus::FocusRequest::Take)
+        } else {
+            field
+        };
+        let edit = field.show(ui);
+        if state.inline_scale_focus {
+            state.inline_scale_focus = !craft::ui::runtime::focus::is_focused(ui.ctx(), edit.response.id);
+            if state.inline_scale_focus {
+                ui.ctx().request_repaint();
+            }
+        }
+        if edit.escaped {
+            state.inline_scale = None;
+            state.inline_scale_focus = false;
+            state.error = None;
+        } else if edit.submitted {
+            match parse_ratio(draft) {
+                Some(n) => inline_ratio = Some(n),
+                None => state.error = Some(tl!("Enter a scale such as 1:50.").into()),
+            }
+        }
+    } else {
+        let response = ui.add(egui::Label::new(&state.scale_status).sense(egui::Sense::click()))
+            .on_hover_text(tl!("Double-click to edit drawing scale"));
+        if response.double_clicked() || (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            state.inline_scale = Some(if state.scope.is_none() {
+                "1:1".to_owned()
+            } else {
+                state.scale_status.clone()
+            });
+            state.inline_scale_focus = true;
+            ui.ctx().request_repaint();
+        }
+    }
     if !calibrating {
         state.calibration = None;
     }
@@ -989,9 +1037,12 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if Button::new(tl!("Scale settings")).show(ui).clicked() {
         state.scale_open = !state.scale_open;
     }
-    let mut chosen = None;
-    let mut apply = false;
-    if state.scale_open && !calibrating {
+    let mut chosen = inline_ratio;
+    let mut apply = inline_ratio.is_some();
+    if inline_ratio.is_some() {
+        state.whole_page = true;
+    }
+    if state.scale_open && !calibrating && inline_ratio.is_none() {
         let fields = scale_fields(state);
         let before = state.ratio_text.clone();
         let ratio_text = &mut state.ratio_text;
@@ -1024,6 +1075,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         let mut picked_unit = unit_kind(page_unit);
         Field::new(tl!("Page length")).id_salt("measure-page-length").show(ui, |ui, _| {
             UnitSelect::new(tl!("Page length"), Bind::bound(&mut drawing), Bind::bound(&mut picked_unit), &unit_entries)
+                .sizing(Sizing::Content)
                 .range(0.000001..=1e9)
                 .show(ui);
         });
@@ -1062,7 +1114,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     if state.scope == Some(false) && state.whole_page && (state.scale_open || calibrating) {
         Checkbox::new(Bind::bound(&mut state.replace_regions)).label(tl!("Override regional scales on this page")).show(ui);
     }
-    if state.scale_open && !calibrating && Button::new(tl!("Apply scale")).enabled(doc.allows_annotation()).show(ui).clicked() {
+    if state.scale_open && !calibrating && inline_ratio.is_none() && Button::new(tl!("Apply scale")).enabled(doc.allows_annotation()).show(ui).clicked() {
         apply = true;
         if state.ratio_dirty {
             chosen = parse_ratio(&state.ratio_text);
@@ -1186,6 +1238,8 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         match result {
             Ok(scale) => {
                 state.error = None;
+                state.inline_scale = None;
+                state.inline_scale_focus = false;
                 if calibrating {
                     tool = Some(state.resume);
                 }

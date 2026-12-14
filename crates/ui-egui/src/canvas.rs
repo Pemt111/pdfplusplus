@@ -52,6 +52,7 @@ pub(super) mod signature_drag;
 mod xform;
 mod zoom;
 pub(super) mod zoom_snap;
+use zoom::whole_percent_zoom;
 
 pub(crate) use area::signature_badges;
 pub(crate) use area::signature_states_changed;
@@ -585,7 +586,7 @@ impl DocView {
     pub fn apply_canvas_view(&mut self, edited: &CanvasView) {
         if edited.zoom.is_finite() {
             self.view.fit = Fit::None;
-            self.view.zoom = edited.zoom;
+            self.view.zoom = whole_percent_zoom(edited.zoom);
         }
     }
 
@@ -1888,6 +1889,10 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
     // A modal over the pages blocks the canvas's keys and presses in the framework, so the view needs no gate here.
     // Scope each tab's PageView by its view key so per-canvas gestures (like middle-button autoscroll) stay tab-local.
     let mut callbacks = PageCallbacks { session, momentary, cx: &cx, out: &mut body_out, parts: None, field_arrived: false };
+    // Manual zoom is expressed in whole percentages. Fit modes retain exact geometry.
+    if state.fit == Fit::None {
+        state.zoom = whole_percent_zoom(state.zoom);
+    }
     let out = ui
         .push_id(view_key, |ui| {
             PageView::new(tl!("Pages"), &source, state, DataColor::new(paper))
@@ -1903,6 +1908,15 @@ pub fn document_area_at(app: &mut PdfCraftApp, index: usize, rect: Rect, ui: &mu
                 .show_at_with(ui, rect, &mut callbacks, page_before, page_body)
         })
         .inner;
+    // Wheel, pinch and tool gestures can update the framework's zoom during the pass.
+    // Settle the manual target on the same whole-percent grid for the next paint.
+    if view.view.fit == Fit::None {
+        let rounded = whole_percent_zoom(view.view.zoom);
+        if (rounded - view.view.zoom).abs() > 1e-9 {
+            view.view.zoom = rounded;
+            ui.ctx().request_repaint();
+        }
+    }
     // A primary click on the unclaimed pasteboard gives the reader its keyboard back. In
     // particular, a focused zoom editor must not keep the arrow keys after the reader clicks
     // beside a page. Canvas controls and page parts handle their own focus and are excluded.

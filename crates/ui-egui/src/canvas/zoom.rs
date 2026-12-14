@@ -175,3 +175,26 @@ impl DocView {
         (percent.is_finite() && percent > 0.0).then_some(percent / 100.0)
     }
 }
+
+
+/// Quantise manual document zoom, without changing the exact scale of fit modes.
+pub(super) fn whole_percent_zoom(zoom: f64) -> f64 {
+    let range = craft::pages::ZOOM_RANGE;
+    if !zoom.is_finite() {
+        return 1.0;
+    }
+    ((zoom.clamp(*range.start(), *range.end()) * 100.0).round() / 100.0)
+        .clamp(*range.start(), *range.end())
+}
+
+#[cfg(test)]
+mod whole_percent_tests {
+    use super::whole_percent_zoom;
+
+    #[test]
+    fn manual_zoom_rounds_and_stays_within_page_limits() {
+        for (input, expected) in [(0.6248, 0.62), (1.3762, 1.38), (2.4981, 2.50), (0.0, 0.08), (100.0, 64.0)] {
+            assert!((whole_percent_zoom(input) - expected).abs() < 1e-9);
+        }
+    }
+}
