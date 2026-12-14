@@ -51,6 +51,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &pdfcraft_cos::Permissions) -> Re
         }
         Edit::AddMeasurement(_)
         | Edit::AddStyledMeasurement(..)
+        | Edit::RestyleMeasurement { .. }
         | Edit::AddAnnotation(_)
         | Edit::PasteComments { .. }
         | Edit::AddCustomStamp { .. }
@@ -689,6 +690,7 @@ pub(crate) fn run_edit(doc: &mut pdfcraft_cos::Document, edit: &Edit, cx: &mut E
         Edit::AddStyledMeasurement(m, appearance) => {
             measure::add_styled(doc, m, *appearance, &cx.meta())?;
         }
+        Edit::RestyleMeasurement { page, index, appearance } => measure::restyle(doc, *page, *index, *appearance, &cx.meta())?,
         Edit::SetMeasurementScale { page, bbox, name, scale } => measure::set_scale(doc, *page, *bbox, name, scale)?,
         Edit::MeasurementGroup(g) => {
             measure::groups::apply(doc, g, &cx.meta())?;
