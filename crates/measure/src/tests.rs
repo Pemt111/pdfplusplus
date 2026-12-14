@@ -942,3 +942,22 @@ fn invalid_measurement_appearance_is_rejected_before_creation() {
         assert!(list(&d).measurements.is_empty());
     }
 }
+
+#[test]
+fn restyling_keeps_measurement_data_and_has_stable_bounds() {
+    let mut d = fixture("", "", &[]);
+    let m = new(Kind::Distance, vec![[100.0, 150.0], [260.0, 150.0]]);
+    let meta = Meta { date: None, id: "dimension-1".into() };
+    let index = add(&mut d, &m, &meta).unwrap();
+    let before = list(&d).measurements[0].clone();
+    let appearance = MeasurementAppearance { caption_size: 18.0, offset: 20.0, ..Default::default() };
+    restyle(&mut d, 0, index, appearance, &meta).unwrap();
+    let (_, dict) = annot(&d, 0, index).unwrap();
+    let rect = dict.get(b"Rect").unwrap().clone();
+    restyle(&mut d, 0, index, appearance, &meta).unwrap();
+    let (_, dict) = annot(&d, 0, index).unwrap();
+    assert_eq!(dict.get(b"Rect"), Some(&rect));
+    let saved = &list(&d).measurements[0];
+    assert_eq!(saved, &before);
+    assert_eq!(appearance_at(&d, 0, index).unwrap(), (Kind::Distance, appearance));
+}
