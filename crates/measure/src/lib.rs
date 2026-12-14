@@ -438,6 +438,16 @@ pub enum DimensionEnding {
 }
 
 impl DimensionEnding {
+    fn from_pdf_name(name: &[u8]) -> Option<Self> {
+        match name {
+            b"Slash" => Some(Self::Tick),
+            b"OpenArrow" => Some(Self::OpenArrow),
+            b"ClosedArrow" => Some(Self::ClosedArrow),
+            b"None" => Some(Self::None),
+            _ => None,
+        }
+    }
+
     pub fn pdf_name(self) -> &'static str {
         match self {
             Self::Tick => "Slash",
@@ -705,35 +715,110 @@ fn add_impl(doc: &mut Document, new: &NewMeasurement, appearance: Option<Measure
     }
     if let Some(appearance) = appearance {
         appearance.write(&mut d, new.kind, user_unit);
-        if new.kind == Kind::Distance
-            && let [a, b] = new.points.as_slice()
-        {
-            let geometry = pdfcraft_annot::appearance::dimension_geometry(&d, [*a, *b], appearance.width / user_unit);
-            if let Some(bounds) = geometry.bounds() {
-                d.set(b"Rect".to_vec(), nums(bounds));
-            }
-        }
-    }
-    // Leave room for the readable numeric caption above the geometry.
-    if new.kind != Kind::Distance
+        let rect = styled_rect(&d, new.kind, &new.points, &info.label, appearance, user_unit)?;
+        d.set(b"Rect".to_vec(), nums(rect));
+    } else if new.kind != Kind::Distance
         && let Some(rect) = d.get(b"Rect").and_then(Object::as_array)
     {
+        // Legacy callers retain the original caption layout.
         let values: Option<Vec<f64>> = rect.iter().map(Object::as_f64).collect();
         if let Some(v) = values.filter(|v| v.len() == 4) {
-            let (width, height) = if let Some(appearance) = appearance {
-                let size = appearance.caption_size / user_unit;
-                (pdfcraft_annot::appearance::text_width(&info.label, size) + 4.0 / user_unit, size * 1.2 + 3.0 / user_unit)
-            } else {
-                ((info.label.len() as f64 * 6.0).max(40.0), 16.0)
-            };
+            let width = (info.label.len() as f64 * 6.0).max(40.0);
             let cx = (v[0] + v[2]) * 0.5;
-            d.set(b"Rect".to_vec(), nums([v[0].min(cx - width / 2.0), v[1], v[2].max(cx + width / 2.0), v[3] + height]));
+            d.set(b"Rect".to_vec(), nums([v[0].min(cx - width / 2.0), v[1], v[2].max(cx + width / 2.0), v[3] + 16.0]));
         }
     }
     doc.update_dict(r, |target| *target = d).map_err(|e| invalid(&e.to_string()))?;
     pdfcraft_annot::set_appearance(doc, r)?;
     Ok(index)
 }
+/// Recalculate the visible bounds from the measurement itself, never from the previous
+/// annotation rectangle (repeated restyles must not grow or move the caption).
+fn styled_rect(d: &Dict, kind: Kind, points: &[Point], label: &str, appearance: MeasurementAppearance, user_unit: f64) -> Result<[f64; 4]> {
+    if kind == Kind::Distance {
+        let [a, b] = points else { return Err(invalid("distance needs exactly two points")) };
+        return pdfcraft_annot::appearance::dimension_geometry(d, [*a, *b], appearance.width / user_unit)
+            .bounds().ok_or_else(|| invalid("invalid dimension bounds"));
+    }
+    let mut r = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for &[x, y] in points {
+        r = [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)];
+    }
+    let size = appearance.caption_size / user_unit;
+    let pad = (appearance.width / 2.0 + 1.0) / user_unit;
+    let width = pdfcraft_annot::appearance::text_width(label, size) + 4.0 / user_unit;
+    let cx = (r[0] + r[2]) * 0.5;
+    Ok([(r[0] - pad).min(cx - width / 2.0), r[1] - pad, (r[2] + pad).max(cx + width / 2.0), r[3] + pad + size * 1.2 + 3.0 / user_unit])
+}
+
+/// Read an existing supported measurement's actual appearance rather than the user's defaults.
+pub fn appearance_at(doc: &Document, page_index: usize, index: usize) -> Result<(Kind, MeasurementAppearance)> {
+    let (_, d) = annot(doc, page_index, index)?;
+    let kind = claimed_kind(doc, &d).filter(|kind| matches!(kind, Kind::Distance | Kind::Perimeter | Kind::Area))
+        .filter(|_| d.contains(b"PCMeasureValue") && d.contains(b"PCMeasureLabel"))
+        .ok_or_else(|| invalid("this measurement has no supported editable appearance"))?;
+    let unit = page(doc, page_index)?.user_unit(doc);
+    let color = d.get(b"C").and_then(Object::as_array).filter(|c| c.len() == 3)
+        .ok_or_else(|| invalid("unsupported measurement colour"))?;
+    let color = [color[0].as_f64(), color[1].as_f64(), color[2].as_f64()];
+    let [Some(r), Some(g), Some(b)] = color else { return Err(invalid("invalid measurement colour")) };
+    let width = d.get(b"BS").and_then(Object::as_dict).and_then(|bs| bs.get(b"W")).and_then(Object::as_f64)
+        .ok_or_else(|| invalid("unsupported measurement stroke width"))?;
+    let mut appearance = MeasurementAppearance {
+        color: [r, g, b],
+        width: width * unit,
+        caption_size: d.get(b"PCMeasureFontSize").and_then(Object::as_f64).unwrap_or(10.0) * unit,
+        ..Default::default()
+    };
+    if kind == Kind::Distance {
+        let ends = d.get(b"LE").and_then(Object::as_array).filter(|ends| ends.len() == 2)
+            .ok_or_else(|| invalid("unsupported measurement line endings"))?;
+        let a = ends[0].as_name().and_then(DimensionEnding::from_pdf_name);
+        let b = ends[1].as_name().and_then(DimensionEnding::from_pdf_name);
+        appearance.ending = a.filter(|a| Some(*a) == b).ok_or_else(|| invalid("measurement endings are not a supported matching pair"))?;
+        appearance.above = d.name(b"CP") == Some(b"Top");
+        let ll = d.get(b"LL").and_then(Object::as_f64).unwrap_or(0.0);
+        if ll != 0.0 {
+            appearance.gap = d.get(b"LLO").and_then(Object::as_f64).unwrap_or(0.0) * unit;
+            appearance.extension = d.get(b"LLE").and_then(Object::as_f64).unwrap_or(0.0) * unit;
+            appearance.offset = ll.signum() * (ll.abs() * unit + appearance.gap);
+        }
+    }
+    appearance.validate()?;
+    // Reject malformed or unsupported saved measurement formats before offering an edit.
+    let points = vertices(doc, &d, kind)?;
+    let scale = scale_of(doc, &d, &mut Scales::new())?;
+    reading(kind, &points, &scale)?;
+    Ok((kind, appearance))
+}
+
+/// Restyle one existing supported measurement. The edit engine applies this on a working copy.
+pub fn restyle(doc: &mut Document, page_index: usize, index: usize, appearance: MeasurementAppearance, meta: &Meta) -> Result<()> {
+    appearance.validate()?;
+    let (kind, _) = appearance_at(doc, page_index, index)?;
+    let (r, mut d) = annot(doc, page_index, index)?;
+    let points = vertices(doc, &d, kind)?;
+    let label = text(doc, &d, b"PCMeasureValue");
+    let unit = page(doc, page_index)?.user_unit(doc);
+    // Calculate the new rectangle before mutating anything.
+    appearance.write(&mut d, kind, unit);
+    let rect = styled_rect(&d, kind, &points, &label, appearance, unit)?;
+    // The generic style command checks locks and preserves unrelated annotation data.
+    pdfcraft_annot::set_style(
+        doc,
+        page_index,
+        index,
+        pdfcraft_annot::StyleChange::new(Some(appearance.color), None, Some(appearance.width / unit), None),
+        meta,
+    )?;
+    let (_, mut updated) = annot(doc, page_index, index)?;
+    appearance.write(&mut updated, kind, unit);
+    updated.set(b"Rect".to_vec(), nums(rect));
+    doc.update_dict(r, |target| *target = updated).map_err(|e| invalid(&e.to_string()))?;
+    pdfcraft_annot::set_appearance(doc, r)?;
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Measurement {
     pub page: usize,
