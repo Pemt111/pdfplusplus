@@ -81,6 +81,8 @@ struct RestyleDraft {
 
 pub struct MeasureView {
     pub points: Vec<Point>,
+    // Retain the last valid preview point across canvas tool instances / repaint passes.
+    hover: Option<(usize, Point, Option<measure::snap::SnapKind>)>,
     pub page: Option<usize>,
     pub tool: Option<Tool>,
     pub reading: Option<Reading>,
@@ -127,6 +129,7 @@ impl Default for MeasureView {
     fn default() -> Self {
         Self {
             points: Vec::new(),
+            hover: None,
             page: None,
             tool: None,
             reading: None,
@@ -221,9 +224,22 @@ pub(crate) fn set_ratio(state: &mut MeasureView, n: f64) -> bool {
     true
 }
 impl MeasureView {
+    fn preview_vertices(&self, with_hover: bool) -> Vec<Point> {
+        let mut points = self.points.clone();
+        if with_hover
+            && let Some((page, point, _)) = self.hover
+            && self.page == Some(page)
+            && points.last().is_none_or(|last| measure::distance(*last, point) > 1e-6)
+        {
+            points.push(point);
+        }
+        points
+    }
+
     pub fn cancel(&mut self) {
         self.calibration = None;
         self.points.clear();
+        self.hover = None;
         self.page = None;
         self.reading = None;
         self.scale = None;
@@ -344,8 +360,6 @@ pub(crate) struct MeasureTool<'a> {
     pages: &'a PageMap<'a>,
     tool: Tool,
     author: String,
-    /// The pointer's page, point (user space) and snap kind of the last hover or press.
-    hover: Option<(usize, Point, Option<measure::snap::SnapKind>)>,
     edit: Option<Edit>,
 }
 
@@ -371,7 +385,7 @@ impl<'a> MeasureTool<'a> {
         }
         view.reads
             .get_or_insert_with(|| JobQueue::new(host.jobs_shared().clone(), wake, QueueOptions { name: "measure-snap", ..QueueOptions::default() }));
-        Self { view, doc, pages, tool, author: author.into(), hover: None, edit: None }
+        Self { view, doc, pages, tool, author: author.into(), edit: None }
     }
 
     /// The measurement the tool finished this pass, for the page body to apply.
@@ -412,15 +426,7 @@ impl<'a> MeasureTool<'a> {
 
     /// The vertices placed, and the pointer's point as the next one when `with_hover`.
     fn vertices(&self, with_hover: bool) -> Vec<Point> {
-        let mut points = self.view.points.clone();
-        if with_hover
-            && let Some((page, p, _)) = self.hover
-            && self.view.page == Some(page)
-            && points.last().is_none_or(|last| measure::distance(*last, p) > 1e-6)
-        {
-            points.push(p);
-        }
-        points
+        self.view.preview_vertices(with_hover)
     }
 
     /// The live reading of the vertices with the pointer's point as the next one.
@@ -448,7 +454,6 @@ impl CanvasTool for MeasureTool<'_> {
             return ToolAction::Ignored;
         }
         let Some((page, point, snap)) = self.locate(pointer.pos, cx) else { return ToolAction::Done };
-        self.hover = Some((page, point, snap));
         if !takes_clicks(self.view) {
             return ToolAction::Done;
         }
@@ -460,6 +465,7 @@ impl CanvasTool for MeasureTool<'_> {
             self.view.cancel();
             self.view.page = Some(page);
         }
+        self.view.hover = Some((page, point, snap));
         if self.view.points.is_empty() && self.tool != Tool::Calibrate {
             match self.doc.measurement_scale_or(page, point, 25.4 / 72.0, "mm") {
                 Ok(scale) => {
@@ -504,13 +510,16 @@ impl CanvasTool for MeasureTool<'_> {
         if self.view.calibration.is_some() {
             return;
         }
-        self.hover = self.locate(pointer.pos, cx);
-        self.refresh_reading();
+        if let Some(hit) = self.locate(pointer.pos, cx)
+            && (self.view.page.is_none() || self.view.page == Some(hit.0))
+        {
+            self.view.hover = Some(hit);
+            self.refresh_reading();
+        }
     }
 
     fn cancel(&mut self, _reason: CancelReason, _cx: &mut ToolContext<'_>) {
         self.view.cancel();
-        self.hover = None;
     }
 
     fn claims(&self) -> ToolClaims {
@@ -534,7 +543,6 @@ impl CanvasTool for MeasureTool<'_> {
             }
             ToolKey::Cancel => {
                 self.view.cancel();
-                self.hover = None;
                 true
             }
             _ => false,
@@ -542,12 +550,12 @@ impl CanvasTool for MeasureTool<'_> {
     }
 
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
-        let (Some(style), Some(page)) = (cx.style(), self.view.page.or_else(|| self.hover.map(|h| h.0))) else { return };
+        let (Some(style), Some(page)) = (cx.style(), self.view.page.or_else(|| self.view.hover.map(|h| h.0))) else { return };
         let accent = style.color(style.tokens.color.accent.solid);
         let good = style.color(style.tokens.color.status.good.solid);
         let screen = |p: Point| self.pages.to_screen(page, self.pages.to_doc(page, p));
         let side = draw.width(StrokeWidth::Heavy);
-        let vertices = self.vertices(cx.pointer.is_some() && self.view.calibration.is_none());
+        let vertices = self.vertices(self.view.calibration.is_none());
         let positions: Vec<egui::Pos2> = vertices.iter().filter_map(|&p| screen(p)).collect();
         let appearance = self.view.prefs.appearance;
         let [r, g, b] = appearance.color.map(|v| (v * 255.0).round() as u8);
@@ -558,15 +566,26 @@ impl CanvasTool for MeasureTool<'_> {
             let zoom = screen(a)?.distance(screen(b)?);
             (paper.is_finite() && paper > 0.0 && zoom.is_finite() && zoom > 0.0).then_some((paper.clamp(1.0 / 75_000.0, 1.0), zoom))
         });
-        let paint_caption = |text: &str, base: egui::Pos2, along: egui::Pos2, zoom: f32| {
+        let paint_caption = |text: &str, base: egui::Pos2, along: egui::Pos2, zoom: f32| -> bool {
             let axis = (along - base).normalized();
             let normal = egui::vec2(-axis.y, axis.x);
             let size = (appearance.caption_size as f32 * zoom).clamp(1.0, 512.0);
+            if size < 11.0 || axis.length_sq() < 0.5 {
+                return false;
+            }
             let runs = [DocRun::new(text, FontRef::proportional(), size, colour)];
             let mut layout = DocText::new(&runs).layout(style.frame_ctx(), style.tokens, style.direction);
             layout.rotation = axis.angle();
-            draw.galley(base - normal * layout.first_baseline, &layout);
+            let origin = base - normal * layout.first_baseline;
+            let size = layout.size();
+            let corners = [origin, origin + axis * size.x, origin + normal * size.y, origin + axis * size.x + normal * size.y];
+            if !corners.iter().all(|p| cx.rect.contains(*p)) {
+                return false;
+            }
+            draw.galley(origin, &layout);
+            true
         };
+        let mut caption_drawn = false;
         if self.tool == Tool::Distance
             && let [a, b] = vertices.as_slice()
             && let Some(reading) = &self.view.reading
@@ -594,7 +613,7 @@ impl CanvasTool for MeasureTool<'_> {
             if let Some((text, m)) = geometry.caption
                 && let (Some(base), Some(along)) = (screen([m[4], m[5]]), screen([m[4] + m[0], m[5] + m[1]]))
             {
-                paint_caption(&text, base, along, zoom);
+                caption_drawn = paint_caption(&text, base, along, zoom);
             }
         } else if positions.len() >= 2 {
             if self.tool == Tool::Calibrate {
@@ -613,7 +632,7 @@ impl CanvasTool for MeasureTool<'_> {
                     && let Some(origin) = measure::path_caption(appearance, self.tool.kind(), &vertices, &reading.label, paper)
                     && let (Some(base), Some(along)) = (screen(origin), screen([origin[0] + 1.0, origin[1]]))
                 {
-                    paint_caption(&reading.label, base, along, zoom);
+                    caption_drawn = paint_caption(&reading.label, base, along, zoom);
                 }
             }
         }
@@ -621,7 +640,26 @@ impl CanvasTool for MeasureTool<'_> {
         for &p in &positions {
             draw.fill(&glyph::dot(p, side), accent);
         }
-        let Some((hover_page, hover_point, snap)) = self.hover.filter(|(p, ..)| *p == page) else { return };
+        // Keep the live value readable even if the inline caption is too small, off the canvas,
+        // or has no valid line yet (e.g. the pointer is exactly on the first point).
+        if self.tool != Tool::Calibrate
+            && !self.view.points.is_empty()
+            && !caption_drawn
+            && let Some(reading) = &self.view.reading
+        {
+            let anchor = match (positions.first(), positions.last()) {
+                (Some(a), Some(b)) => *a + (*b - *a) * 0.5,
+                _ => cx.rect.center(),
+            };
+            let ink = egui::Color32::BLACK;
+            let text_colour = DataColor::new(ink);
+            let runs = [DocRun::new(reading.label.as_str(), FontRef::proportional(), 12.0, text_colour)];
+            let layout = DocText::new(&runs).layout(style.frame_ctx(), style.tokens, style.direction);
+            let bounds = preview_label_rect(cx.rect, anchor, layout.size());
+            draw.data_fill(&PaintShape::Rect(bounds, egui::CornerRadius::same(3)), DataColor::new(egui::Color32::WHITE));
+            draw.galley(bounds.min + egui::vec2(4.0, 3.0), &layout);
+        }
+        let Some((hover_page, hover_point, snap)) = self.view.hover.filter(|(p, ..)| *p == page && cx.pointer.is_some()) else { return };
         let _ = hover_page;
         let Some(at) = screen(hover_point) else { return };
         let label = |text: String, at: egui::Pos2, color| {
@@ -652,6 +690,16 @@ impl CanvasTool for MeasureTool<'_> {
     fn command_form(&self) -> ToolPath {
         ToolPath::Command("the Measure panel's Apply scale and Export commands")
     }
+}
+
+/// Keep the temporary fallback label inside the visible canvas, above the span if possible.
+fn preview_label_rect(canvas: egui::Rect, anchor: egui::Pos2, text_size: egui::Vec2) -> egui::Rect {
+    let size = text_size + egui::vec2(8.0, 6.0);
+    let left = (anchor.x - size.x / 2.0).clamp(canvas.left(), (canvas.right() - size.x).max(canvas.left()));
+    let above = anchor.y - size.y - 6.0;
+    let top = if above >= canvas.top() { above } else { anchor.y + 6.0 };
+    let top = top.clamp(canvas.top(), (canvas.bottom() - size.y).max(canvas.top()));
+    egui::Rect::from_min_size(egui::pos2(left, top), size)
 }
 
 fn finish(state: &mut MeasureView, pending: &mut Option<Edit>, page: usize, tool: Tool, author: &str) {
@@ -1327,6 +1375,31 @@ mod tests {
     use super::*;
     use craft::host::{Jobs, ManualJobs};
     use std::sync::Arc;
+    #[test]
+    fn preview_point_survives_repaints_until_cancel() {
+        let mut state = MeasureView {
+            page: Some(0),
+            points: vec![[10.0, 20.0]],
+            hover: Some((0, [40.0, 60.0], None)),
+            ..MeasureView::default()
+        };
+        assert_eq!(state.preview_vertices(true), vec![[10.0, 20.0], [40.0, 60.0]]);
+        assert_eq!(state.preview_vertices(true), vec![[10.0, 20.0], [40.0, 60.0]]);
+        assert_eq!(state.preview_vertices(false), vec![[10.0, 20.0]]);
+        state.cancel();
+        assert!(state.hover.is_none());
+        assert!(state.preview_vertices(true).is_empty());
+    }
+
+    #[test]
+    fn fallback_label_stays_inside_canvas() {
+        let canvas = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(320.0, 200.0));
+        for anchor in [canvas.min, canvas.max, egui::pos2(-40.0, 100.0), egui::pos2(400.0, 250.0)] {
+            let bounds = preview_label_rect(canvas, anchor, egui::vec2(60.0, 14.0));
+            assert!(canvas.contains(bounds.min) && canvas.contains(bounds.max));
+        }
+    }
+
     #[test]
     fn metric_calibration_and_display() {
         let prefs = crate::settings::MeasurementPrefs::default();
