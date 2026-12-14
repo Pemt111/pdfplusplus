@@ -70,6 +70,15 @@ struct Calibration {
     focus: bool,
 }
 
+struct RestyleDraft {
+    page: usize,
+    index: usize,
+    generation: u64,
+    kind: Kind,
+    appearance: MeasurementAppearance,
+    advanced: bool,
+}
+
 pub struct MeasureView {
     pub points: Vec<Point>,
     pub page: Option<usize>,
@@ -83,6 +92,7 @@ pub struct MeasureView {
     scale_open: bool,
     appearance_open: bool,
     appearance_advanced: bool,
+    restyle: Option<RestyleDraft>,
     scope: Option<bool>,
     replace_regions: bool,
     scale_status: String,
@@ -128,6 +138,7 @@ impl Default for MeasureView {
             scale_open: false,
             appearance_open: false,
             appearance_advanced: false,
+            restyle: None,
             scope: None,
             replace_regions: false,
             scale_status: String::new(),
@@ -755,6 +766,9 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         state.listing = Some((doc.edit_generation(), doc.measurements()));
     }
     state.prefs = app.measurement;
+    if state.restyle.as_ref().is_some_and(|draft| draft.generation != doc.edit_generation()) {
+        state.restyle = None;
+    }
     let seed = (page, doc.edit_generation());
     if state.seeded_page != Some(seed) {
         if state.seeded_page.is_some() {
@@ -901,6 +915,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 current.unwrap_or(Tool::Distance) == Tool::Distance,
                 &mut state.appearance_advanced,
                 &recent,
+                "measurement.appearance.colour",
             );
         }
     }
@@ -1044,12 +1059,51 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     && let Some(m) = selection.lead.and_then(|at| listing.measurements.get(at))
                 {
                     select = Some((m.page, m.index, m.reading.clone(), m.scale.clone()));
+                    match doc.measurement_appearance(m.page, m.index) {
+                        Ok((kind, appearance)) => {
+                            state.restyle = Some(RestyleDraft {
+                                page: m.page,
+                                index: m.index,
+                                generation: doc.edit_generation(),
+                                kind,
+                                appearance,
+                                advanced: false,
+                            });
+                            state.error = None;
+                        }
+                        Err(error) => {
+                            state.restyle = None;
+                            state.error = Some(error);
+                        }
+                    }
                 }
             }
         }
         Some(Err(e)) => {
             Notice::new(Tone::Bad, e.clone()).show(ui);
         }
+    }
+    let mut restyle_request = None;
+    let mut restyle_edit = None;
+    let mut close_restyle = false;
+    if let Some(draft) = &mut state.restyle {
+        Notice::new(Tone::Neutral, tl!("Selected measurement appearance")).show(ui);
+        let request = ui.push_id("measurement-restyle", |ui| {
+            appearance_controls(ui, &mut draft.appearance, draft.kind == Kind::Distance, &mut draft.advanced, &recent, "measurement.restyle.colour")
+        }).inner;
+        if let Some(request) = request {
+            restyle_request = Some((request, draft.page, draft.index, draft.generation));
+        }
+        if Button::new(tl!("Apply appearance to selected measurement")).enabled(doc.allows_annotation()).show(ui).clicked() {
+            restyle_edit = Some(Edit::RestyleMeasurement { page: draft.page, index: draft.index, appearance: draft.appearance });
+            close_restyle = true;
+        }
+        if Button::new(tl!("Cancel appearance edit")).show(ui).clicked() {
+            close_restyle = true;
+        }
+    }
+    if close_restyle {
+        state.restyle = None;
     }
     let export = Button::new(tl!("Export measurements as CSV")).show(ui).clicked();
     if let Some(n) = chosen
@@ -1090,6 +1144,9 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             Err(e) => state.error = Some(e.to_string()),
         }
     }
+    if let Some(edit) = restyle_edit {
+        app.views[index].session.pending_edit = Some(edit);
+    }
     if let Some((page, annotation, reading, scale)) = select {
         app.views[index].go_to_page(page);
         app.views[index].session.comments.select_only((page, annotation));
@@ -1111,6 +1168,16 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             app.measurement.appearance.color = crate::comments::to_rgb(color);
         });
     }
+    if let Some((request, page, annotation, generation)) = restyle_request {
+        app.open_colour_picker(crate::colour_picker::PickerHost::App, request, move |app, _, color| {
+            if let Some(view) = app.views.iter_mut().find(|view| view.id == id)
+                && let Some(draft) = &mut view.session.measure.restyle
+                && (draft.page, draft.index, draft.generation) == (page, annotation, generation)
+            {
+                draft.appearance.color = crate::comments::to_rgb(color);
+            }
+        });
+    }
 }
 
 /// Use the existing number field and swatch palette, not another set of annotation controls.
@@ -1130,8 +1197,9 @@ fn appearance_controls(
     distance: bool,
     advanced: &mut bool,
     recent: &crate::comments::RecentColours,
+    colour_key: &str,
 ) -> Option<ColorRequest> {
-    let pick = crate::comments::palette(ui, tl!("Colour"), Some(appearance.color), "measurement.appearance.colour", recent);
+    let pick = crate::comments::palette(ui, tl!("Colour"), Some(appearance.color), colour_key, recent);
     if let Some(color) = pick.picked {
         appearance.color = color;
     }
