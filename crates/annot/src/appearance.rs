@@ -61,6 +61,94 @@ pub fn arrow_size(w: f64) -> f64 {
     6.0 + 3.0 * w.max(0.0)
 }
 
+/// Size of a measurement's end marker, in PDF user-space units.
+fn dimension_arrow_size(d: &Dict, w: f64) -> f64 {
+    6.0 * symbols::paper_unit(d) + 3.0 * w.max(0.0)
+}
+
+/// A stroked path or a filled arrowhead, in PDF user space.
+#[derive(Clone, Debug)]
+pub struct DimensionMark {
+    pub points: Vec<[f64; 2]>,
+    pub filled: bool,
+}
+
+/// Native line-annotation geometry shared by the saved appearance and the canvas preview.
+#[derive(Clone, Debug)]
+pub struct DimensionGeometry {
+    pub strokes: Vec<[[f64; 2]; 2]>,
+    pub marks: Vec<DimensionMark>,
+    pub caption: Option<(String, [f64; 6])>,
+    pub caption_size: f64,
+    pub width: f64,
+}
+
+impl DimensionGeometry {
+    /// Bounds of all visible geometry including the caption and stroke margin.
+    pub fn bounds(&self) -> Option<[f64; 4]> {
+        let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut include = |[x, y]: [f64; 2]| {
+            bounds[0] = bounds[0].min(x);
+            bounds[1] = bounds[1].min(y);
+            bounds[2] = bounds[2].max(x);
+            bounds[3] = bounds[3].max(y);
+        };
+        for p in self.strokes.iter().flatten().chain(self.marks.iter().flat_map(|m| m.points.iter())) {
+            include(*p);
+        }
+        if let Some((text, m)) = &self.caption {
+            let w = text_width(text, self.caption_size);
+            for (x, y) in [(0.0, -0.25), (w, -0.25), (0.0, 1.0), (w, 1.0)] {
+                let y = y * self.caption_size;
+                include([m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+            }
+        }
+        let pad = self.width * 0.5 + 0.1 * self.caption_size;
+        let [x0, y0, x1, y1] = bounds;
+        (bounds.iter().all(|v| v.is_finite()) && x0 <= x1 && y0 <= y1).then_some([x0 - pad, y0 - pad, x1 + pad, y1 + pad])
+    }
+}
+
+/// The supported measurement markers. Use the same geometry for PDF and screen painting.
+/// Unknown markers are left to the existing generic annotation renderer.
+fn dimension_mark(kind: &[u8], tip: (f64, f64), from: (f64, f64), size: f64) -> Option<DimensionMark> {
+    let (dx, dy) = (from.0 - tip.0, from.1 - tip.1);
+    let len = dx.hypot(dy);
+    if len <= 0.0 || !len.is_finite() {
+        return None;
+    }
+    let (ix, iy) = (dx / len, dy / len);
+    let (x, y) = tip;
+    let points = match kind {
+        b"Slash" => {
+            let q = std::f64::consts::FRAC_1_SQRT_2 * size * 0.5;
+            let (sx, sy) = ((-iy - ix) * q, (-iy + ix) * q);
+            vec![[x - sx, y - sy], [x + sx, y + sy]]
+        }
+        b"OpenArrow" | b"ClosedArrow" => {
+            let (cos, sin) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+            vec![
+                [x + size * (ix * cos - iy * sin), y + size * (ix * sin + iy * cos)],
+                [x, y],
+                [x + size * (ix * cos + iy * sin), y + size * (-ix * sin + iy * cos)],
+            ]
+        }
+        _ => return None,
+    };
+    Some(DimensionMark { points, filled: kind == b"ClosedArrow" })
+}
+
+/// Lay out a measurement line without constructing a PDF appearance stream.
+pub fn dimension_geometry(d: &Dict, [a, b]: [[f64; 2]; 2], w: f64) -> DimensionGeometry {
+    let layout = line_layout(d, [(a[0], a[1]), (b[0], b[1])], w);
+    let [p, q] = layout.line;
+    let marks = d.get(b"LE").and_then(Object::as_array).into_iter().flatten().zip([(p, q), (q, p)])
+        .filter_map(|(e, (tip, from))| dimension_mark(e.as_name()?, tip, from, dimension_arrow_size(d, w))).collect();
+    let strokes = layout.leaders.iter().chain(&layout.strokes).chain(&layout.tick)
+        .map(|[s, e]| [[s.0, s.1], [e.0, e.1]]).collect();
+    DimensionGeometry { strokes, marks, caption: layout.caption, caption_size: caption_size(d), width: w }
+}
+
 /// Nominal radius of a cloudy border's bumps for a line of width `w` (intensity 1). ISO 32000-2
 /// Table 169 leaves the size open; this is the size PdfCraft's polygon clouds already had, so
 /// squares, circles and text boxes match them.
@@ -824,7 +912,7 @@ fn drawn_points(doc: &Document, d: &Dict) -> Option<(Vec<f64>, f64)> {
                     points.extend([m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
                 }
             }
-            (points, w / 2.0 + if has_ending() { arrow_size(w) } else { 0.0 })
+            (points, w / 2.0 + if has_ending() { dimension_arrow_size(d, w) } else { 0.0 })
         }
         _ => return None,
     };
@@ -1117,7 +1205,16 @@ fn draw_line(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) -
     }
     c.push_str("[] 0 d\n");
     for (end, (tip, from)) in ends.iter().zip([(p, q), (q, p)]) {
-        if !line_end(c, end, tip, from, w) {
+        if d.contains(b"PCMeasurePaperUnit")
+            && let Some(mark) = dimension_mark(end, tip, from, dimension_arrow_size(d, w))
+            && let Some((first, rest)) = mark.points.split_first()
+        {
+            c.push_str(&format!("{} {} m ", n(first[0]), n(first[1])));
+            for at in rest {
+                c.push_str(&format!("{} {} l ", n(at[0]), n(at[1])));
+            }
+            c.push_str(if mark.filled { "h B\n" } else { "S\n" });
+        } else if !line_end(c, end, tip, from, w) {
             return None;
         }
     }
