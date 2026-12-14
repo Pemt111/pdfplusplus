@@ -1,6 +1,6 @@
-//! Windows only: embed the app icon and version info (VERSIONINFO) into `pdfcraft.exe`, so it
+//! Windows only: embed the app icon and version info (VERSIONINFO) into `pdfplusplus.exe`, so it
 //! shows in Explorer, the taskbar, the Start menu and Alt-Tab. A separate PDF document icon
-//! uses resource ID 2; the installer references it as `pdfcraft.exe,-2`.
+//! uses resource ID 2; the installer references it as `pdfplusplus.exe,-2`.
 //!
 //! The build channel comes from `PDFCRAFT_BUILD_CHANNEL`: `nightly-v1` compiles a Nightly build
 //! with its own icon and version, `stable`/unset is the stable build, and anything else is refused
@@ -25,7 +25,7 @@ const DELAY_LOADED: [&str; 2] = ["windows.data.pdf.dll", "prntvpt.dll"];
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/build_channel.rs");
-    println!("cargo:rerun-if-changed=../../assets/app-icon/pdfcraft.ico");
+    println!("cargo:rerun-if-changed=../../assets/app-icon/pdfplusplus.ico");
     println!("cargo:rerun-if-changed=../../assets/app-icon/pdfcraft-nightly.ico");
     println!("cargo:rerun-if-changed=../../assets/app-icon/pdfcraft-document.ico");
     println!("cargo:rerun-if-changed=src/windows_manifest.rs");
@@ -71,11 +71,11 @@ fn main() {
     let mut res = winresource::WindowsResource::new();
     res.set_icon(build_channel::windows_icon_path(nightly))
         .set_manifest(windows_manifest::WINDOWS_MANIFEST)
-        .set("ProductName", if nightly { "PdfCraft Nightly" } else { "PdfCraft" })
-        .set("FileDescription", if nightly { "PdfCraft Nightly PDF workbench" } else { "PdfCraft PDF workbench" })
+        .set("ProductName", if nightly { "PDF++ Nightly" } else { "PDF++" })
+        .set("FileDescription", if nightly { "PDF++ Nightly PDF workbench" } else { "PDF++ PDF workbench" })
         .set("LegalCopyright", "Copyright (c) the PdfCraft contributors. MIT OR Apache-2.0.")
-        .set("OriginalFilename", "pdfcraft.exe")
-        .set("InternalName", "pdfcraft");
+        .set("OriginalFilename", "pdfplusplus.exe")
+        .set("InternalName", "pdfplusplus");
     if nightly {
         // The Launcher verifies the PE ProductVersion against the exact feed identity, not FileVersion.
         res.set("ProductVersion", &built_version);
@@ -87,6 +87,6 @@ fn main() {
             println!("cargo::error=embedding Windows resources failed: {e}");
             return;
         }
-        println!("cargo:warning=pdfcraft.exe built without icon/version resources: {e}");
+        println!("cargo:warning=pdfplusplus.exe built without icon/version resources: {e}");
     }
 }

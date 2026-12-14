@@ -6189,7 +6189,6 @@ version = "0.23.1"
 dependencies = [
  "craft",
  "craft-nightly",
- "craft-update",
  "eframe",
  "egui",
  "egui_kittest",

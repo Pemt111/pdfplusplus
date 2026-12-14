@@ -34,8 +34,8 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
     let root = std::env::temp_dir().join(format!("pdfcraft-startup-log-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let exe = root.join("pdfcraft");
-    let bin = env!("CARGO_BIN_EXE_pdfcraft");
+    let exe = root.join("pdfplusplus");
+    let bin = env!("CARGO_BIN_EXE_pdfplusplus");
     if std::fs::hard_link(bin, &exe).is_err() {
         std::fs::copy(bin, &exe).unwrap();
     }
@@ -53,7 +53,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
             .env("XDG_CONFIG_HOME", &root)
             .env("XDG_DATA_HOME", &root)
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("PDFCRAFT_CONFIG_DIR")
+            .env_remove("PDFPLUSPLUS_CONFIG_DIR")
             .env("DISPLAY", format!(":{}", number.trim()))
             .env("PDFCRAFT_RENDERER", "gl")
             .env("RUST_LOG", "info")
@@ -62,7 +62,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(60);
-    let log = root.join("PdfCraftData/logs/pdfcraft.log");
+    let log = root.join("PDFPlusPlusData/logs/pdfplusplus.log");
     let mut socket = loop {
         if log.exists()
             && std::fs::read_to_string(&log).unwrap_or_default().contains("first UI pass finished")
@@ -70,7 +70,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
         {
             break socket;
         }
-        assert!(app.0.try_wait().unwrap().is_none(), "PdfCraft exited during startup");
+        assert!(app.0.try_wait().unwrap().is_none(), "PDF++ exited during startup");
         assert!(Instant::now() < deadline, "startup log: {:?}", std::fs::read_to_string(&log));
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -98,7 +98,7 @@ fn startup_breadcrumbs_reach_the_portable_log_before_quit() {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&reply).unwrap()["ok"], true);
     }
     while app.0.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "PdfCraft did not quit");
+        assert!(Instant::now() < deadline, "PDF++ did not quit");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(app.0.wait().unwrap().success());

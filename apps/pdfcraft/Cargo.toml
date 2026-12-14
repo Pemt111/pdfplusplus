@@ -1,16 +1,18 @@
 [package]
 name = "pdfcraft"
-description = "PdfCraft desktop app"
+description = "PDF++ desktop app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[[bin]]
+name = "pdfplusplus"
+path = "src/main.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
-# Help ▸ Check for updates (issue #28): one HTTPS request to GitHub, over rustls with the OS's
-# trusted roots. No bundled root list (webpki-roots and webpki-root-certs are CDLA-licensed).
 pdfcraft-ui-egui = { workspace = true }
 # The framework, through its facade (contract head): host, platform, automation, pages and quit,
 # and the UI runtime and window policy the window is installed with.
@@ -75,8 +77,5 @@ uds_windows = "=1.2.1"
 winit = { version = "0.30", default-features = false }
 
 [build-dependencies]
-# Icon + VERSIONINFO for pdfcraft.exe; build.rs only uses it when targeting Windows.
+# Icon + VERSIONINFO for pdfplusplus.exe; build.rs only uses it when targeting Windows.
 winresource = "0.1"
-
-[target.'cfg(windows)'.dependencies]
-craft-update = { workspace = true }

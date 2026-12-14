@@ -60,7 +60,7 @@ mod tests {
     }
 
     fn absolute() -> &'static str {
-        if cfg!(windows) { r"C:\NightlyData\profiles\pdfcraft" } else { "/nightly-data/profiles/pdfcraft" }
+        if cfg!(windows) { r"C:\NightlyData\profiles\pdfplusplus" } else { "/nightly-data/profiles/pdfplusplus" }
     }
 
     fn nightly() -> Vec<OsString> {
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn direct_nightly_launch_self_isolates_into_canonical_profile_root() {
         let spec = profile_root::spec();
-        let expected_root = canonical_profile_root("pdfcraft").unwrap();
+        let expected_root = canonical_profile_root("pdfplusplus").unwrap();
         for argv in [args(&[]), args(&["document.pdf"]), args(&["--two-paged", "document.pdf"])] {
             let launch = parse_startup(BuildFlavor::NightlyV1, &spec, argv.clone(), &StartupOptions::new()).unwrap();
             assert_eq!(launch.profile, Profile::NightlyV1(expected_root.clone()));

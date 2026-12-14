@@ -41,7 +41,7 @@ macro_rules! mcp_usage {
 pdfcraft-cli mcp    [--root DIR] [--compact] [--automation-read-root DIR] [--automation-write-root DIR]
                     [--headless] [--when-closed launch|headless|error]
                                                            MCP server on stdin/stdout (opt-in)
-                                                           while agents may use PdfCraft (Preferences › AI Integrations ›
+                                                           while agents may use PDF++ (Preferences › AI Integrations ›
                                                            Let AI agents use this window; with the suite's AI-MCP flag,
                                                            ArtCraft Launcher › Settings › AI agents), the ui_* tools drive
                                                            the open window, found without a port or token; --headless never
@@ -104,7 +104,7 @@ pdfcraft-cli run    --script steps.json [--root DIR] [--report]
     "\
 pdfcraft-cli ui     --control PORT (--control-token-file FILE | --control-token TOKEN) <method> [key=value …] [--out shot.png]
                                                            drive a running app started with --control PORT
-help and feedback: https://discord.gg/artcraft"
+Project: https://github.com/Pemt111/pdfplusplus"
 );
 
 fn main() -> ExitCode {
@@ -207,8 +207,6 @@ fn stdout_line(line: std::fmt::Arguments<'_>) -> Result<(), CliError> {
 
 fn version() -> Result<(), CliError> {
     stdout_line(format_args!("pdfcraft-cli {}", pdfcraft_engine::build_info::version()))?;
-    stdout_line(format_args!("Discord: {}  (help and feedback)", pdfcraft_engine::links::DISCORD))?;
-    stdout_line(format_args!("Web:     {}", pdfcraft_engine::links::APP_PAGE))?;
     stdout_line(format_args!("Source:  {}", pdfcraft_engine::links::GITHUB))?;
     Ok(())
 }
