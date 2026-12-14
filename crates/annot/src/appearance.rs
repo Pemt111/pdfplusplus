@@ -54,7 +54,7 @@ use crate::{Document, NOTE_SIZE, Rgb, n};
 mod symbols;
 
 pub(crate) use symbols::display_stamp;
-use symbols::{CAPTION_SIZE, attach_icon, ellipse, line_caption, line_layout, note_icon, stamp};
+use symbols::{attach_icon, caption_size, ellipse, line_caption, line_layout, note_icon, stamp};
 
 /// Length of an arrowhead for a line of width `w`.
 pub fn arrow_size(w: f64) -> f64 {
@@ -818,8 +818,9 @@ fn drawn_points(doc: &Document, d: &Dict) -> Option<(Vec<f64>, f64)> {
             // The caption's box: its width along the text matrix, from the descender to the
             // cap height and a little over (Helvetica, as `draw_line` sets it).
             if let Some((text, m)) = &layout.caption {
-                let width = text_width(text, CAPTION_SIZE);
-                for (x, y) in [(0.0, -0.25), (width, -0.25), (0.0, 1.0), (width, 1.0)].map(|(x, y)| (x, y * CAPTION_SIZE)) {
+                let size = caption_size(d);
+                let width = text_width(text, size);
+                for (x, y) in [(0.0, -0.25), (width, -0.25), (0.0, 1.0), (width, 1.0)].map(|(x, y)| (x, y * size)) {
                     points.extend([m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
                 }
             }
@@ -898,14 +899,14 @@ fn finish_appearance(context: &AppearanceContext<'_>, mut drawing: AppearanceDra
     // A restyle regenerates the path and its value together.
     let mut out = drawing.content.into_bytes();
     out.extend(drawing.tail);
-    if !symbols::inline_dimension(context.dict)
+    if !symbols::dimension_caption(context.dict)
         && let Some(value) = context.dict.get(b"PCMeasureValue").and_then(Object::as_string)
     {
         let value = value.to_text();
         if value.chars().count() <= 256 && matches!(context.subtype, b"Line" | b"PolyLine" | b"Polygon") {
-            let size = 10.0;
+            let size = caption_size(context.dict);
             let x = (context.rect[0] + context.rect[2] - text_width(&value, size)) * 0.5;
-            let y = context.rect[3] - 12.0;
+            let y = context.rect[3] - size * 1.2;
             let col = context.stroke.unwrap_or([0.0, 0.47, 0.84]);
             out.extend(format!("{}BT /Helv {} Tf {} {} Td ", rg(col), n(size), n(x), n(y)).bytes());
             // WinAnsi bytes (e.g. 0xB2 for "²") go into the stream as-is, not through UTF-8.
@@ -1121,9 +1122,9 @@ fn draw_line(context: &AppearanceContext<'_>, drawing: &mut AppearanceDrawing) -
         }
     }
     if let Some((text, m)) = layout.caption {
-        let ink = if symbols::inline_dimension(d) { rg(col) } else { "0 g ".to_owned() };
+        let ink = if symbols::dimension_caption(d) { rg(col) } else { "0 g ".to_owned() };
         tail.extend(
-            format!("q {ink}BT /Helv {} Tf {} {} {} {} {} {} Tm ", n(CAPTION_SIZE), n(m[0]), n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5])).bytes(),
+            format!("q {ink}BT /Helv {} Tf {} {} {} {} {} {} Tm ", n(caption_size(d)), n(m[0]), n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5])).bytes(),
         );
         // WinAnsi bytes go into the stream as-is, not through UTF-8.
         tail.extend(literal(&win_ansi(&text)));
