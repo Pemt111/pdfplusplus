@@ -1826,6 +1826,37 @@ fn url_scheme_and_www_match_case_insensitively() {
 }
 
 #[test]
+fn rotated_callouts_keep_their_text_and_arrow_in_display_space() {
+    for turn in [90, 180, 270] {
+        let mut doc = fixture();
+        let page = page_refs(&doc).unwrap()[0];
+        doc.update_dict(page, |d| d.set(b"Rotate".to_vec(), Object::Int(turn))).unwrap();
+        let tb = if matches!(turn, 90 | 270) { [300.0, 500.0, 340.0, 620.0] } else { [300.0, 500.0, 420.0, 540.0] };
+        let point = [220.0, 460.0];
+        let c = add_annotation(&mut doc, &new(0, Shape::Callout {
+            rect: tb, knee: callout_knee(tb, point), point, font_size: 10.0, ending: LineEnding::OpenArrow,
+        }), &meta("c")).unwrap();
+        let mut doc = reopen(&doc);
+        let d = &list(&doc, 0)[c];
+        assert_eq!(d.int(b"PCTextRotate"), Some(turn));
+        assert_eq!(&nums(d, b"CL")[..2], &point);
+        assert_eq!(callout_box_of(d), tb);
+        let n = d.get(b"AP").map(|a| doc.resolve(a)).and_then(|a| a.as_dict().and_then(|a| a.reference(b"N"))).unwrap();
+        let obj = doc.get(n);
+        let Object::Stream(s) = &*obj else { panic!("AP is not a stream") };
+        let outer: [f64; 4] = rect(d).try_into().unwrap();
+        assert_eq!(nums(&s.dict, b"Matrix"), pdfcraft_model::view_matrix_for(turn, outer));
+        let ap = ap_content(&doc, d);
+        assert!(ap.contains("(hello) Tj"), "{turn}: {ap}");
+        set_contents(&mut doc, 0, c, "Edited callout", &meta("edit")).unwrap();
+        let saved = reopen(&doc);
+        let d = &list(&saved, 0)[c];
+        assert_eq!(&nums(d, b"CL")[..2], &point);
+        assert!(ap_content(&saved, d).contains("(Edited callout) Tj"));
+    }
+}
+
+#[test]
 fn polygons_clouds_connected_lines_callouts_and_carets_are_drawn() {
     let mut doc = fixture();
     let tri = vec![[100.0, 100.0], [200.0, 100.0], [150.0, 180.0]];
