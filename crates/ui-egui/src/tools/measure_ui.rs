@@ -201,9 +201,18 @@ fn ratio_of_fields(state: &MeasureView, display: crate::units::Unit) -> Option<f
     };
     let paper_mm = state.drawing_points * page_unit_of(state.page_unit, &state.unit, display).points() * 25.4 / 72.0;
     let n = real_mm / paper_mm;
-    // Float noise from the unit conversions is rounded away; anything that isn't a clean ratio isn't one.
+    // Every finite, supported metric calibration has a ratio, not just standard scales.
+    if !RATIO_RANGE.contains(&n) {
+        return None;
+    }
+    // Remove insignificant conversion noise, but retain arbitrary calibrated ratios.
     let clean = (n * 1e6).round() / 1e6;
-    (RATIO_RANGE.contains(&clean) && (clean - n).abs() <= 1e-9 * n).then_some(clean)
+    Some(if RATIO_RANGE.contains(&clean) && (clean - n).abs() <= 1e-12 * n { clean } else { n })
+}
+/// A compact label only; the editable field retains the full calibrated ratio.
+fn ratio_label(n: f64) -> String {
+    let value = format!("{n:.6}");
+    format!("1:{}", value.trim_end_matches('0').trim_end_matches('.'))
 }
 /// Make the "1:N" field and the common scale picked in its list say what the scale fields now hold: the ratio, or nothing.
 fn sync_ratio_text(state: &mut MeasureView, display: crate::units::Unit) {
@@ -872,14 +881,14 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 None => state.scale_status.clone(),
                 Some(false) => tl!("Regional scales · first point sets the scale").to_string(),
                 Some(true) if state.ratio_text.is_empty() => scale.ratio,
-                Some(true) => state.ratio_text.clone(),
+                Some(true) => parse_ratio(&state.ratio_text).map(ratio_label).unwrap_or_else(|| scale.ratio.clone()),
             };
         }
     }
     let calibrating = current == Some(Tool::Calibrate);
     let mut inline_ratio = None;
     // Regional or non-editable documents retain the existing explicit scale settings workflow.
-    if calibrating || state.scope == Some(false) || !doc.allows_annotation() {
+    if calibrating || state.scope == Some(false) || (state.scope == Some(true) && state.ratio_text.is_empty()) || !doc.allows_annotation() {
         state.inline_scale = None;
         state.inline_scale_focus = false;
         Notice::new(Tone::Neutral, state.scale_status.clone()).show(ui);
@@ -903,6 +912,12 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             state.error = None;
         } else if edit.submitted {
             match parse_ratio(draft) {
+                Some(n) if state.scope == Some(true) && parse_ratio(&state.ratio_text) == Some(n) => {
+                    // Merely opening and confirming a calibration must not change it.
+                    state.inline_scale = None;
+                    state.inline_scale_focus = false;
+                    state.error = None;
+                }
                 Some(n) => inline_ratio = Some(n),
                 None => state.error = Some(tl!("Enter a scale such as 1:50.").into()),
             }
@@ -914,7 +929,7 @@ pub(crate) fn panel(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             state.inline_scale = Some(if state.scope.is_none() {
                 "1:1".to_owned()
             } else {
-                state.scale_status.clone()
+                state.ratio_text.clone()
             });
             state.inline_scale_focus = true;
             ui.ctx().request_repaint();
@@ -1626,6 +1641,24 @@ mod tests {
     }
 
     #[test]
+    fn arbitrary_calibration_has_an_editable_drawing_ratio() {
+        let scale = Scale::new(2.1185788547220152, "mm", 0).unwrap();
+        let reading = measure::reading(Kind::Distance, &[[0.0, 0.0], [PageUnit::Mm.points(), 0.0]], &scale).unwrap();
+        let mut state = MeasureView {
+            drawing_points: 1.0,
+            real_distance: reading.value,
+            unit: reading.unit,
+            page_unit: Some(PageUnit::Mm),
+            ..Default::default()
+        };
+        sync_ratio_text(&mut state, crate::units::Unit::Points);
+        let n = parse_ratio(&state.ratio_text).unwrap();
+        assert!((n - 2.1185788547220152 * 72.0 / 25.4).abs() < 1e-12);
+        assert!(ratio_label(n).starts_with("1:6."));
+        assert_eq!(ratio_label(150.0), "1:150");
+    }
+
+    #[test]
     fn every_offered_ratio_reads_paper_length_times_n_in_metres_whatever_the_unit_was() {
         for unit in ["mm", "cm", "m", "km", "in", "ft"] {
             for n in RATIOS {
@@ -1669,14 +1702,14 @@ mod tests {
         state.real_distance = 0.1;
         sync_ratio_text(&mut state, display);
         assert_eq!(state.ratio_text, "1:100");
-        // One that isn't (another unit, or no ratio at all) empties it.
+        // An unsupported unit or invalid paper length empties the field.
         state.unit = "ft".into();
         sync_ratio_text(&mut state, display);
         assert_eq!(state.ratio_text, "");
         state.unit = if state.prefs.metres { "m" } else { "mm" }.into();
         state.real_distance = 0.1 / 3.0;
         sync_ratio_text(&mut state, display);
-        assert_eq!(state.ratio_text, "");
+        assert!((parse_ratio(&state.ratio_text).unwrap() - 100.0 / 3.0).abs() < 1e-10);
         state.drawing_points = 0.0;
         sync_ratio_text(&mut state, display);
         assert_eq!(state.ratio_text, "");
