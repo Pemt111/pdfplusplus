@@ -679,15 +679,8 @@ impl CanvasTool for MeasureTool<'_> {
             let rect = egui::Rect::from_min_size(at, egui::vec2((cx.rect.right() - at.x).max(0.0), cx.slop * 2.0));
             draw.text(rect, &TextRun::new(text).color(color));
         };
-        if let Some(kind) = snap {
+        if snap.is_some() {
             draw.stroke(&PaintShape::Circle(at, cx.slop), StrokeWidth::Thin, good);
-            let name = tl!(match kind {
-                measure::snap::SnapKind::Endpoint => "Endpoint",
-                measure::snap::SnapKind::Midpoint => "Midpoint",
-                measure::snap::SnapKind::Intersection => "Intersection",
-                measure::snap::SnapKind::Path => "Path",
-            });
-            label(name.to_string(), at + egui::vec2(cx.slop, -cx.slop * 3.0), good);
         }
         if self.tool == Tool::Calibrate
             && let Some(reading) = &self.view.reading
