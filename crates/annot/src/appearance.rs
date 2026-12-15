@@ -1575,8 +1575,10 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
     // A callout: the leader line (arrowhead at its first point), and the text box inside
     // `/Rect` by `/RD`.
     // Text added to a turned page is drawn upright in its displayed box, which the form
-    // `/Matrix` then maps into `/Rect` (as for stamps). Callouts keep user-space axes.
-    let turn = if d.contains(b"CL") { 0 } else { text_turn(d) };
+    // `/Matrix` then maps into `/Rect` (as for stamps). Convert a callout's
+    // stored user-space leader and box into that same local space before drawing.
+    let user_rect = rect;
+    let turn = text_turn(d);
     let (rect, matrix) = if turn == 0 {
         (rect, None)
     } else {
@@ -1589,6 +1591,15 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
     };
     let full = rect;
     let mut rect = rect;
+    // The view matrix is a rigid quarter-turn plus translation, so its inverse
+    // uses the transposed rotation. Leave unturned annotations in user space.
+    let local = |x: f64, y: f64| {
+        if let Some([a, b, c, d, e, f]) = matrix {
+            (a * (x - e) + b * (y - f), c * (x - e) + d * (y - f))
+        } else {
+            (x, y)
+        }
+    };
     if d.contains(b"CL") {
         let cl = nums(d, b"CL").filter(|l| l.len() == 4 || l.len() == 6)?;
         // `/RD` is optional (Table 177; null is absent, §7.3.9): without it the text box is `/Rect`.
@@ -1596,7 +1607,9 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
             None | Some(Object::Null) => vec![0.0; 4],
             Some(_) => nums(d, b"RD").filter(|r| r.len() == 4 && r.iter().all(|x| *x >= 0.0))?,
         };
-        rect = [full[0] + rd[0], full[1] + rd[1], full[2] - rd[2], full[3] - rd[3]];
+        let p = local(user_rect[0] + rd[0], user_rect[1] + rd[1]);
+        let q = local(user_rect[2] - rd[2], user_rect[3] - rd[3]);
+        rect = [p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1)];
         if rect[2] - rect[0] < 1.0 || rect[3] - rect[1] < 1.0 {
             return None;
         }
@@ -1608,7 +1621,7 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
             return None;
         }
         let lw = bw.max(0.5);
-        let pts: Vec<(f64, f64)> = cl.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
+        let pts: Vec<(f64, f64)> = cl.as_chunks::<2>().0.iter().map(|p| local(p[0], p[1])).collect();
         if pts.len() < 2 || pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
             return None;
         }
