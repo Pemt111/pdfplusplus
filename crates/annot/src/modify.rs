@@ -361,8 +361,10 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
     } else {
         text_box_of(&d).unwrap_or(rect)
     };
-    let (x0, top) = (tb[0].min(tb[2]), tb[1].max(tb[3]));
-    let w = tb[2] - tb[0];
+    let tb = normalize(tb);
+    let (x0, top) = (tb[0], tb[3]);
+    let turn = if d.contains(b"CL") { appearance::text_turn(&d) } else { 0 };
+    let w = if matches!(turn, 90 | 270) { tb[3] - tb[1] } else { tb[2] - tb[0] };
     let w = if w.is_finite() && w >= 1.0 {
         w
     } else {
@@ -371,7 +373,14 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
         (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0)
     };
     let height = appearance::text_lines_height(&pdfcraft_fonts::wrap_with(text, size, (w - 2.0 * pad).max(1.0), measure), size);
-    Some([x0, top - height - 2.0 * pad - 2.0, x0 + w, top])
+    let h = height + 2.0 * pad + 2.0;
+    // Refit downwards in display space, preserving the displayed top-left corner.
+    Some(match turn {
+        90 => [tb[0], tb[1], tb[0] + h, tb[1] + w],
+        180 => [tb[2] - w, tb[1], tb[2], tb[1] + h],
+        270 => [tb[2] - h, tb[3] - w, tb[2], tb[3]],
+        _ => [x0, top - h, x0 + w, top],
+    })
 }
 
 /// Reply to a comment; returns the reply's index in the page's `/Annots`.
