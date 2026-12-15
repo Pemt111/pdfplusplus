@@ -1515,7 +1515,7 @@ licence = "MIT OR Apache-2.0"
 licence_file = "LICENSE-MIT"
 kind = "icon"
 usage = "Original PDF++ document and double-plus vector"
-sha256 = "fa635429ceb4c2c48fa16b3e86be5fad4c237b8c5c11e165ed159e5c2ba40691"
+sha256 = "2ede5d7b4f0228961644eb7f085392a199ebe02a1abc779ec5775ba73ae72ec8"
 
 [[asset]]
 path = "assets/app-icon/pdfplusplus.png"
@@ -1526,7 +1526,7 @@ licence = "MIT OR Apache-2.0"
 licence_file = "LICENSE-MIT"
 kind = "icon"
 usage = "Desktop window and taskbar icon rendered from pdfplusplus.svg"
-sha256 = "f11808968c2f4c1168f517cc5f276042b39ef6258807a4d920eaf19a7c9ee8c9"
+sha256 = "b12f068c81dbc22cbcba9180ad3659815f437d9ac045267228edfc0bf4e60d84"
 
 [[asset]]
 path = "assets/app-icon/pdfplusplus.ico"
@@ -1537,7 +1537,7 @@ licence = "MIT OR Apache-2.0"
 licence_file = "LICENSE-MIT"
 kind = "icon"
 usage = "Windows executable icon rendered from pdfplusplus.png"
-sha256 = "afc03c67743984e6ab23183d7b20655f40d43dfac7d24c3595d026dba904e495"
+sha256 = "012e7a5d780adb55eb45107af0d7fa286f42aec5a8ac56fde43ca7022c11b0d2"
 
 [[asset]]
 path = "assets/app-icon/pdfcraft.svg"
