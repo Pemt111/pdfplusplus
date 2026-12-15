@@ -621,21 +621,26 @@ fn document_view(app: &mut PdfCraftApp, ui: &mut Ui, rect: egui::Rect) {
     }
 }
 
+/// Keep secondary panels accessible through their commands, without permanent rail buttons.
+fn listed_in_rail(panel: PanelId, workspace: &Workspace<PanelId>, checked: bool) -> bool {
+    let open = workspace.layout().panel_state(&panel) == PanelState::Front;
+    match panel {
+        PanelId::Layers | PanelId::Attachments | PanelId::Signatures | PanelId::Tags
+        | PanelId::Search | PanelId::Compare => open,
+        PanelId::Accessibility => checked || open,
+        _ => true,
+    }
+}
+
 /// A visible panel in the navigation rail anchors the fixed view controls. If all panels have
 /// moved away or are hidden, the shell keeps the controls available on its own rail.
 pub(crate) fn rail_anchor(app: &PdfCraftApp) -> Option<PanelId> {
     if app.active.is_none() || app.full_screen_document() || app.hidden_interface().window_ui || (app.mode == Mode::AllTools && app.all_tools_full) {
         return None;
     }
-    let open = open_side(&app.dock);
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
     dock_columns(&app.dock, rail_edge(app.rail_side)).iter().flat_map(|column| column.panels()).copied().find(|panel| {
-        SIDE.contains(panel)
-            && match panel {
-                PanelId::Accessibility => checked || open == Some(*panel),
-                PanelId::Search | PanelId::Compare => open == Some(*panel),
-                _ => true,
-            }
+        SIDE.contains(panel) && listed_in_rail(*panel, &app.dock, checked)
     })
 }
 
@@ -661,15 +666,9 @@ pub fn dock(app: &mut PdfCraftApp, ui: &mut Ui) {
     }
     refresh_specs(app, ui);
     let workspace = Arc::clone(&app.dock);
-    // The rail lists the Accessibility Checker once the document has a report, and Search and Compare only while
-    // they show; their commands open them.
-    let open = open_side(&workspace);
+    // Secondary panels are shown only while open; their commands still open them.
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
-    let listed = |panel: &PanelId| match panel {
-        PanelId::Accessibility => checked || open == Some(*panel),
-        PanelId::Search | PanelId::Compare => open == Some(*panel),
-        _ => true,
-    };
+    let listed = |panel: &PanelId| listed_in_rail(*panel, &workspace, checked);
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
     // Home and Combine have no side panel and no toolbar, and Read mode hides the tools and the quick toolbar, not the
@@ -1127,6 +1126,19 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
+
+    #[test]
+    fn secondary_panels_are_hidden_until_opened() {
+        for panel in [PanelId::Layers, PanelId::Attachments, PanelId::Signatures, PanelId::Tags] {
+            let mut workspace = default_workspace(DockSide::End);
+            assert!(!listed_in_rail(panel, &workspace, false));
+            assert!(listed_in_rail(PanelId::Pages, &workspace, false));
+            set_shown(&mut workspace, panel, true).unwrap();
+            assert!(listed_in_rail(panel, &workspace, false));
+            set_shown(&mut workspace, panel, false).unwrap();
+            assert!(!listed_in_rail(panel, &workspace, false));
+        }
+    }
 
     #[test]
     fn new_workspace_floats_the_toolbar() {
