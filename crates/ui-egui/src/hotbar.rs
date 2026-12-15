@@ -15,7 +15,7 @@ use pdfcraft_engine::commands::{COMMANDS, command};
 use pdfcraft_engine::{Edit, Rgb};
 use serde::{Deserialize, Serialize};
 
-use crate::fill_sign::{FILL_TOOLS, FillTool};
+use crate::fill_sign::FillTool;
 use crate::{Mode, PdfCraftApp, QuickTool, comments};
 
 /// The tool ids of the tools that are not registry commands; the rail's current tool and its slots are keyed by
@@ -27,11 +27,9 @@ const TOOL_EDIT_TEXT: &str = "edit.edit_text";
 
 const SLOT_SELECT: SlotId = 0;
 const SLOT_HAND: SlotId = 1;
-const SLOT_CROP: SlotId = 2;
 /// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
 const SLOT_COMMENT: SlotId = 10;
 const SLOT_EDIT_TEXT: SlotId = 20;
-const SLOT_FILL: SlotId = 30;
 /// The first user slot; the user's `i`-th command is `SLOT_USER + i`.
 const SLOT_USER: SlotId = 100;
 
@@ -117,15 +115,13 @@ fn current_tool(app: &PdfCraftApp) -> String {
     }
 }
 
-/// The tool each slot shows while its tools aren't current. The comment groups and Fill & Sign show the app's own last
-/// tool of theirs, which every pick sets (a command, a menu, the control channel), with the toolbar shown or not; the
-/// other slots show the rail's own memory.
+/// The tool each slot shows while its tools aren't current. Comment groups show the app's own last
+/// tool of theirs, which every pick sets, and other slots show the rail's own memory.
 fn last_used(app: &PdfCraftApp) -> LastUsed<String> {
     let mut last = app.hotbar.last_used.clone();
     for (g, tool) in app.comment_prefs.group_tool.iter().enumerate() {
         last.set(SLOT_COMMENT + g as SlotId, tool.command().to_owned());
     }
-    last.set(SLOT_FILL, app.fill_tool.command().to_owned());
     last
 }
 
@@ -133,11 +129,14 @@ fn last_used(app: &PdfCraftApp) -> LastUsed<String> {
 fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
     let mut slots = vec![
         ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]),
+        ToolSlot::ending_group(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
     ];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
+        // The markup group is still available through the toolbar drawer and comment commands.
+        if tools.contains(&comments::CommentTool::Highlight) {
+            continue;
+        }
         let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
         let id = SLOT_COMMENT + g as SlotId;
         slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
@@ -145,7 +144,6 @@ fn slots_with(app: &PdfCraftApp, user: &[String]) -> Vec<ToolSlot<String>> {
     if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
         slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
     }
-    slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
     for (i, id) in user.iter().enumerate() {
         slots.push(ToolSlot::new(SLOT_USER + i as SlotId, vec![rail_tool(id)]));
     }
@@ -577,6 +575,21 @@ fn comment_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, tool: comments::Co
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secondary_tools_are_not_pinned_by_default() {
+        let app = PdfCraftApp::for_unit_tests();
+        let defaults = slots_with(&app, &[]);
+        let ids: Vec<_> = defaults.iter().flat_map(|slot| slot.tools.iter().map(|tool| tool.id.as_str())).collect();
+        assert!(!ids.contains(&TOOL_CROP));
+        assert!(!ids.contains(&comments::CommentTool::Highlight.command()));
+        assert!(ids.contains(&comments::CommentTool::Ink.command()));
+        for tool in crate::fill_sign::FILL_TOOLS {
+            assert!(!ids.contains(&tool.command()));
+        }
+        let custom = slots_with(&app, &[TOOL_CROP.to_owned()]);
+        assert!(custom.iter().any(|slot| slot.tools.iter().any(|tool| tool.id == TOOL_CROP)));
+    }
 
     /// An old `hotbar` object keeps its tools and the side it was docked to, drops what the dock workspace owns now
     /// (position, size, full-side, placement), and a side the dock has no name for docks nowhere.
