@@ -84,6 +84,11 @@ pub(crate) fn strip(app: &mut PdfCraftApp, ui: &mut egui::Ui, place: Place) {
                 return Tab::new("").closable(false);
             };
             let mut tab = Tab::new(item.label.clone()).closable(item.closable);
+            // Every document gets the same width budget, independent of its title or dirty state.
+            // Group headers and the Combine tool keep their existing content-based sizes.
+            if matches!(item.key, StripTab::View(_)) {
+                tab = tab.uniform_width(220.0, 100.0);
+            }
             if item.modified {
                 tab = tab.modified();
             }
