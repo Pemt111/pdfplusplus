@@ -210,3 +210,6 @@ vello_common = { path = "vendor/vello_common" }
 vello_cpu = { path = "vendor/vello_cpu" }
 
 # END port-kit framework patch
+
+[patch."https://github.com/storytold/craft-libs"]
+craft-ui-widgets = { path = "vendor/craft-ui-widgets" }

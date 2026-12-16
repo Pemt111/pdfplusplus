@@ -1,5 +1,11 @@
 # Vendored crates
 
+## craft-ui-widgets
+
+PDF++ vendors only the widget crate from [Craft revision 9888a585](https://github.com/storytold/craft-libs/tree/9888a585552d872ec94734daf064f96a0a25c41e/crates/ui-widgets), rather than forking the entire framework. Its MIT and Apache-2.0 licenses are retained. The root Cargo patch selects this local crate; the remaining Craft crates stay on their existing pinned revisions. The standalone manifest resolves the same upstream dependencies rather than relying on the upstream workspace.
+
+The PDF++ tab-width override and its regression trial are recorded in `patches/craft-uniform-document-tabs.patch`. Reapply this patch when updating the pinned widget snapshot, review dependency compatibility and regenerate the lockfile.
+
 ## edit-session
 
 Document Properties uses the dependency-free draft state machine from
