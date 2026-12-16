@@ -1,0 +1,97 @@
+diff --git a/crates/ui-widgets/src/tabs/tab.rs b/crates/ui-widgets/src/tabs/tab.rs
+--- a/crates/ui-widgets/src/tabs/tab.rs
++++ b/crates/ui-widgets/src/tabs/tab.rs
+@@ -209,5 +209,7 @@
+     #[prop]
+     position: Option<SetPosition>,
+-    event: Option<TabPartEvent>,
++    /// Optional ideal and minimum outer widths, in logical points.
++    uniform_width: Option<(f32, f32)>,
++    event: Option<TabPartEvent>,
+ }
+ 
+@@ -229,5 +231,6 @@
+             marked: false,
+             position: None,
+-            event: None,
++            uniform_width: None,
++            event: None,
+         }
+         .label(label)
+@@ -234,6 +237,16 @@
+     }
+ 
+-    /// Whether the tab can be closed.
+-    fn can_close(&self) -> bool {
++    /// Override the measured outer widths without changing the label, parts or hit targets.
++    /// A shrinking strip fits equal ideal widths uniformly, then uses its existing overflow rule.
++    #[must_use]
++    pub fn uniform_width(mut self, ideal: f32, minimum: f32) -> Self {
++        if ideal.is_finite() && minimum.is_finite() && ideal > 0.0 {
++            self.uniform_width = Some((ideal, minimum.clamp(0.0, ideal)));
++        }
++        self
++    }
++
++    /// Whether the tab can be closed.
++    fn can_close(&self) -> bool {
+         self.closable.unwrap_or(self.kind.shows_close())
+     }
+@@ -430,6 +443,11 @@
+     }
+ 
+-    fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
+-        let sizes = &cx.style.sizes;
++    fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
++        let sizes = &cx.style.sizes;
++        if let Some((ideal, minimum)) = self.uniform_width {
++            let width = if cx.proposal == Proposal::Min { minimum } else { ideal };
++            let padding = cx.style.metrics.padding;
++            return Vec2::new((width - padding.start - padding.end).max(0.0), sizes.label_line);
++        }
+         // The first letters of the title: the least a shrunk tab shows.
+         let letters = || {
+diff --git a/crates/ui-widgets/tests/it/tabs.rs b/crates/ui-widgets/tests/it/tabs.rs
+--- a/crates/ui-widgets/tests/it/tabs.rs
++++ b/crates/ui-widgets/tests/it/tabs.rs
+@@ -66,6 +66,38 @@
+ }
+ 
+-#[trial]
+-fn document_tabs_shrink_before_overflow() {
++#[trial]
++fn uniform_document_tabs_ignore_title_length_and_shrink_together() {
++    let selected = Rc::new(Cell::new(0_usize));
++    let now = selected.clone();
++    let titles = ["A.pdf", "A much longer document filename.pdf", "Mid-length.pdf"];
++    let mut fixture = Fixture::new(move |ui| {
++        let keys = [0_usize, 1, 2];
++        let source = keyed(&keys, |key: &usize| *key);
++        let _ = TabStrip::new("Documents").shown(now.get()).show_items(ui, &source, &mut |key, _| {
++            Tab::new(titles[*key]).closable(*key != 2).uniform_width(220.0, 100.0)
++        });
++    });
++    fixture.root_value(DocumentTabLook::Shrinking);
++    fixture.room(egui::vec2(900.0, 100.0)).settle();
++    macro_rules! rects {
++        () => {
++            titles.map(|title| fixture.by_label(title).expect("visible document tab").rect)
++        };
++    }
++    let wide = rects!();
++    assert!(wide.iter().all(|rect| (rect.width() - wide[0].width()).abs() < 0.5));
++    assert!(wide[0].width() <= 220.5);
++    fixture.room(egui::vec2(450.0, 100.0)).settle();
++    let narrow = rects!();
++    assert!(narrow.iter().all(|rect| (rect.width() - narrow[0].width()).abs() < 0.5));
++    assert!(narrow[0].width() < wide[0].width());
++    selected.set(1);
++    fixture.settle();
++    let switched = rects!();
++    assert!(switched.iter().zip(narrow).all(|(a, b)| (a.width() - b.width()).abs() < 0.5));
++}
++
++#[trial]
++fn document_tabs_shrink_before_overflow() {
+     let fit = TabKind::Document.fit_mode_in(DocumentTabLook::Shrinking).fit(&[100.0, 100.0, 100.0], 0, &[], 240.0, 50.0, 20.0);
+     assert!(fit.overflow.is_empty(), "tabs that can shrink into the strip remain visible");
