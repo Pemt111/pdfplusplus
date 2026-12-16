@@ -19,7 +19,7 @@
 use std::sync::Weak;
 
 use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-use winsafe::{HWND, HwndPlace, POINT, SIZE, co};
+use winsafe::{HWND, HwndPlace, POINT, RECT, SIZE, co};
 
 /// A guard that keeps `window` borderless; call it once per frame on the UI thread. `None` when
 /// the window's handle is not a Win32 one.
@@ -27,14 +27,19 @@ pub(super) fn guard(window: &std::sync::Arc<winit::window::Window>) -> Option<Bo
     let RawWindowHandle::Win32(raw) = window.window_handle().ok()?.as_raw() else { return None };
     let target = raw.hwnd.get();
     let root: Weak<winit::window::Window> = std::sync::Arc::downgrade(window);
-    let guard = move || {
+    let mut last_attempt = None;
+    let mut guard = move || {
         // The window is gone once the app is closing.
-        if root.upgrade().is_none() {
-            return;
-        }
+        let Some(window) = root.upgrade() else { return };
+        let fullscreen = window.fullscreen().is_some();
         let _ = winsafe::EnumThreadWindows(winsafe::GetCurrentThreadId(), |hwnd| {
             if hwnd.ptr() as isize == target {
                 strip(&hwnd);
+                if fullscreen || hwnd.IsIconic() || !hwnd.IsZoomed() {
+                    last_attempt = None;
+                } else if let Err(error) = fit_maximized(&hwnd, &mut last_attempt) {
+                    log::warn!("could not fit PDF++ to the desktop work area: {error}");
+                }
             }
             true
         });
@@ -60,6 +65,41 @@ fn strip(hwnd: &HWND) {
     );
 }
 
+// winit already constrains the maximized client rectangle to rcWork in WM_NCCALCSIZE.
+// The outer HWND can still cover the reserved taskbar strip after removing its caption.
+// Correct the outer bounds too, without changing z-order, activation, or the maximized state.
+fn fit_maximized(hwnd: &HWND, last_attempt: &mut Option<[i32; 8]>) -> winsafe::SysResult<()> {
+    let monitor = hwnd.MonitorFromWindow(co::MONITOR::DEFAULTTONEAREST).GetMonitorInfo()?;
+    let outer = hwnd.GetWindowRect()?;
+    let work = monitor.rcWork;
+    if !overlaps_reserved_area(outer, work, monitor.rcMonitor) {
+        *last_attempt = None;
+        return Ok(());
+    }
+    // If Windows refuses the same correction, do not generate a resize event every frame.
+    let attempt = [outer.left, outer.top, outer.right, outer.bottom, work.left, work.top, work.right, work.bottom];
+    if *last_attempt == Some(attempt) {
+        return Ok(());
+    }
+    *last_attempt = Some(attempt);
+    hwnd.SetWindowPos(
+        HwndPlace::None,
+        POINT { x: work.left, y: work.top },
+        SIZE { cx: work.right - work.left, cy: work.bottom - work.top },
+        co::SWP::NOZORDER | co::SWP::NOACTIVATE | co::SWP::FRAMECHANGED,
+    )
+}
+
+fn overlaps_reserved_area(outer: RECT, work: RECT, monitor: RECT) -> bool {
+    if work.right <= work.left || work.bottom <= work.top {
+        return false;
+    }
+    (work.left > monitor.left && outer.left < work.left)
+        || (work.top > monitor.top && outer.top < work.top)
+        || (work.right < monitor.right && outer.right > work.right)
+        || (work.bottom < monitor.bottom && outer.bottom > work.bottom)
+}
+
 /// `style` without the OS title bar and frame (`WS_CAPTION`, which already includes `WS_BORDER`).
 /// The sizing border (`WS_THICKFRAME`) stays, so edge resizing and Aero snap keep working.
 fn borderless(style: co::WS) -> co::WS {
@@ -68,8 +108,23 @@ fn borderless(style: co::WS) -> co::WS {
 
 #[cfg(test)]
 mod tests {
-    use super::borderless;
-    use winsafe::co;
+    use super::{borderless, overlaps_reserved_area};
+    use winsafe::{RECT, co};
+
+    #[test]
+    fn maximized_outer_bounds_respect_taskbars_on_any_edge() {
+        let monitor = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        for work in [
+            RECT { bottom: 1040, ..monitor },
+            RECT { top: 40, ..monitor },
+            RECT { left: -1880, ..monitor },
+            RECT { right: -40, ..monitor },
+        ] {
+            assert!(overlaps_reserved_area(monitor, work, monitor));
+            assert!(!overlaps_reserved_area(work, work, monitor));
+        }
+        assert!(!overlaps_reserved_area(monitor, monitor, monitor));
+    }
 
     #[test]
     fn the_borderless_style_drops_the_caption_and_border_only() {
