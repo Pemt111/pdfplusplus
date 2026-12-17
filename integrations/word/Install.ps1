@@ -44,8 +44,8 @@ try {
     try {
         Show-Step 'Starting Microsoft Word via COM...'
         $word = New-Object -ComObject Word.Application
-        Show-Step 'Word started. Setting visibility...'
-        $word.Visible = $false
+        Show-Step 'Word started. Showing Word so any prompts can be answered...'
+        $word.Visible = $true
         Show-Step 'Reading Word STARTUP directory...'
         $startup = [string]$word.Options.DefaultFilePath(8) # wdStartupPath
         if (-not $startup) { throw 'Word did not return a STARTUP directory.' }
@@ -63,7 +63,7 @@ try {
             catch {
                 throw "Word denied programmatic VBA project access or import failed. No security settings were changed. See README.md for manual template creation and -TemplatePath. Details: $_"
             }
-            Show-Step 'Saving macro-enabled template (.dotm)...'
+            Show-Step 'Saving macro-enabled template (.dotm). Check the Word window for any prompts...'
             $doc.SaveAs2($package, 15) # wdFormatXMLTemplateMacroEnabled
         }
     }
