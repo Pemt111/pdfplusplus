@@ -20,6 +20,9 @@ Word may deny automation access to VBA projects under its existing Trust Center 
 2. In the VBA editor (Alt+F11), select that template's project (not Normal). Use File > Import File to import `integrations\word\ConvertToPDF.bas`. Save the template, then close Word completely.
 3. Run `.\integrations\word\Install.ps1 -TemplatePath 'C:\path\to\PDFPlusPlus-source.dotm'`. This packages the Backstage XML without requiring programmatic access to VBA projects. The source template is not modified.
 
+
+If Word COM startup or shutdown causes problems, supply the actual STARTUP directory as `-StartupPath 'C:\path\to\Word\STARTUP'` together with `-TemplatePath` (or `-Uninstall`). This skips Word automation entirely. Use the directory configured in Word, not the custom template directory. Close Word before running the installer.
+
 The generated .dotm is intentionally built locally rather than committing an unreviewable VBA binary.
 
 ## Use
