@@ -58,11 +58,15 @@ try {
     finally {
         if ($module) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($module) }
         if ($project) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($project) }
-        if ($doc) {
-            try { $doc.Close(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) }
+        try {
+            if ($doc) {
+                try { $doc.Close(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) }
+            }
         }
-        if ($word) {
-            try { $word.Quit(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) }
+        finally {
+            if ($word) {
+                try { $word.Quit(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) }
+            }
         }
     }
 
@@ -76,7 +80,7 @@ try {
 
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Drawing
     # Reuse the repository's existing application icon.
-    $icon = New-Object System.Drawing.Icon((Join-Path $repo 'assets\app-icon\pdfplusplus.ico'), 32, 32)
+    $icon = [System.Drawing.Icon]::new((Join-Path $repo 'assets\app-icon\pdfplusplus.ico'), 32, 32)
     $png = Join-Path $work 'pdfplusplus.png'
     try {
         $bitmap = $icon.ToBitmap()
@@ -86,13 +90,13 @@ try {
     function Read-Part($zip, [string]$name) {
         $entry = $zip.GetEntry($name)
         if (-not $entry) { throw "Template is missing $name." }
-        $reader = New-Object IO.StreamReader($entry.Open())
+        $reader = [IO.StreamReader]::new($entry.Open())
         try { $reader.ReadToEnd() } finally { $reader.Dispose() }
     }
     function Write-Part($zip, [string]$name, [string]$content) {
         $old = $zip.GetEntry($name)
         if ($old) { $old.Delete() }
-        $writer = New-Object IO.StreamWriter($zip.CreateEntry($name).Open(), (New-Object Text.UTF8Encoding($false)))
+        $writer = [IO.StreamWriter]::new($zip.CreateEntry($name).Open(), [Text.UTF8Encoding]::new($false))
         try { $writer.Write($content) } finally { $writer.Dispose() }
     }
 
@@ -133,7 +137,7 @@ try {
 
     [void](New-Item -ItemType Directory -Path $startup -Force)
     Copy-Item -LiteralPath $package -Destination $destination -Force
-    [void](New-Item -Path $settings -Force)
+    if (-not (Test-Path -LiteralPath $settings)) { [void](New-Item -Path $settings -Force) }
     [void](New-ItemProperty -LiteralPath $settings -Name Executable -Value $PdfPlusPlusPath -PropertyType String -Force)
     Write-Host "Installed: $destination"
     Write-Host 'Open Word and choose File > Save as PDF++.'
