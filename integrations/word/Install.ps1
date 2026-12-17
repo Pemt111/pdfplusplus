@@ -115,14 +115,33 @@ try {
     }
     Show-Step 'Preparing PDF++ icon and packaging libraries...'
 
-    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Drawing
-    # Reuse the repository's existing application icon.
-    $icon = [System.Drawing.Icon]::new((Join-Path $repo 'assets\app-icon\pdfplusplus.ico'), 32, 32)
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    # The application ICO already contains PNG frames. Copy the small menu icon
+    # directly, preserving transparency instead of rendering it through GDI+.
+    $ico = [IO.File]::ReadAllBytes((Join-Path $repo 'assets\app-icon\pdfplusplus.ico'))
     $png = Join-Path $work 'pdfplusplus.png'
-    try {
-        $bitmap = $icon.ToBitmap()
-        try { $bitmap.Save($png, [Drawing.Imaging.ImageFormat]::Png) } finally { $bitmap.Dispose() }
-    } finally { $icon.Dispose() }
+    if ($ico.Length -lt 6 -or [BitConverter]::ToUInt16($ico, 0) -ne 0 -or [BitConverter]::ToUInt16($ico, 2) -ne 1) {
+        throw 'PDF++ application icon is not a valid ICO file.'
+    }
+    $count = [BitConverter]::ToUInt16($ico, 4)
+    if (6 + 16 * $count -gt $ico.Length) { throw 'PDF++ application icon has an invalid frame table.' }
+    for ($i = 0; $i -lt $count; $i++) {
+        $entry = 6 + 16 * $i
+        if ($ico[$entry] -ne 16 -or $ico[$entry + 1] -ne 16) { continue }
+        $length = [BitConverter]::ToUInt32($ico, $entry + 8)
+        $offset = [BitConverter]::ToUInt32($ico, $entry + 12)
+        if ($offset -lt 6 + 16 * $count -or $length -lt 8 -or ([long]$offset + $length) -gt $ico.Length) {
+            throw 'PDF++ application icon has an invalid small frame.'
+        }
+        $frame = [byte[]]::new([int]$length)
+        [Array]::Copy($ico, [int]$offset, $frame, 0, [int]$length)
+        if ([BitConverter]::ToString($frame, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') {
+            throw 'PDF++ small icon frame is not a PNG.'
+        }
+        [IO.File]::WriteAllBytes($png, $frame)
+        break
+    }
+    if (-not (Test-Path -LiteralPath $png -PathType Leaf)) { throw 'PDF++ application icon has no 16x16 PNG frame.' }
 
     function Read-Part($zip, [string]$name) {
         $entry = $zip.GetEntry($name)
