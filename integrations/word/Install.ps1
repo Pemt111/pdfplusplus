@@ -5,6 +5,7 @@ param(
     [string]$PdfPlusPlusPath,
     [Parameter(ParameterSetName = 'Install')]
     [string]$TemplatePath,
+    [string]$StartupPath,
     [Parameter(ParameterSetName = 'Uninstall', Mandatory = $true)]
     [switch]$Uninstall
 )
@@ -31,6 +32,14 @@ if (-not $Uninstall) {
     if ($TemplatePath) { $TemplatePath = (Resolve-Path -LiteralPath $TemplatePath).Path }
 }
 
+# When the actual STARTUP directory and a source template are already known,
+# packaging/uninstalling can be performed without starting Word at all.
+if ($StartupPath) {
+    if (-not [IO.Path]::IsPathRooted($StartupPath)) { throw '-StartupPath must be an absolute path.' }
+    $startup = [IO.Path]::GetFullPath($StartupPath)
+    $destination = Join-Path $startup 'PDF++.dotm'
+}
+
 # Generate a real macro-enabled template in a temporary directory.
 # Do not change AccessVBOM, trusted locations, or macro security.
 $work = Join-Path ([IO.Path]::GetTempPath()) ('pdfplusplus-word-' + [Guid]::NewGuid())
@@ -41,48 +50,56 @@ $doc = $null
 $project = $null
 $module = $null
 try {
-    try {
-        Show-Step 'Starting Microsoft Word via COM...'
-        $word = New-Object -ComObject Word.Application
-        Show-Step 'Word started. Showing Word so any prompts can be answered...'
-        $word.Visible = $true
-        Show-Step 'Reading Word STARTUP directory...'
-        $startup = [string]$word.Options.DefaultFilePath(8) # wdStartupPath
-        if (-not $startup) { throw 'Word did not return a STARTUP directory.' }
-        $destination = Join-Path $startup 'PDF++.dotm'
-        Show-Step "Word STARTUP directory: $startup"
-        if (-not $Uninstall -and -not $TemplatePath) {
-            Show-Step 'Creating blank Word template...'
-            $doc = $word.Documents.Add()
-            try {
-                Show-Step 'Accessing VBA project...'
-                $project = $doc.VBProject
-                Show-Step 'Importing PDF++ VBA module...'
-                $module = $project.VBComponents.Import((Join-Path $PSScriptRoot 'ConvertToPDF.bas'))
-            }
-            catch {
-                throw "Word denied programmatic VBA project access or import failed. No security settings were changed. See README.md for manual template creation and -TemplatePath. Details: $_"
-            }
-            Show-Step 'Saving macro-enabled template (.dotm). Check the Word window for any prompts...'
-            $doc.SaveAs2($package, 15) # wdFormatXMLTemplateMacroEnabled
-        }
+    if ($StartupPath -and ($Uninstall -or $TemplatePath)) {
+        Show-Step "Using supplied Word STARTUP directory: $startup (no Word COM calls)."
     }
-    finally {
-        Show-Step 'Releasing Word VBA objects...'
-        if ($module) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($module) }
-        if ($project) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($project) }
+    else {
         try {
-            if ($doc) {
-                Show-Step 'Closing temporary Word document...'
-                try { $doc.Close(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) }
+            Show-Step 'Starting Microsoft Word via COM...'
+            $word = New-Object -ComObject Word.Application
+            Show-Step 'Word started. Showing Word so any prompts can be answered...'
+            $word.Visible = $true
+            Show-Step 'Reading Word STARTUP directory...'
+            if (-not $StartupPath) { $startup = [string]$word.Options.DefaultFilePath(8) } # wdStartupPath
+            if (-not $startup) { throw 'Word did not return a STARTUP directory.' }
+            $destination = Join-Path $startup 'PDF++.dotm'
+            Show-Step "Word STARTUP directory: $startup"
+            if (-not $Uninstall -and -not $TemplatePath) {
+                Show-Step 'Creating blank Word template...'
+                $doc = $word.Documents.Add()
+                try {
+                    Show-Step 'Accessing VBA project...'
+                    $project = $doc.VBProject
+                    Show-Step 'Importing PDF++ VBA module...'
+                    $module = $project.VBComponents.Import((Join-Path $PSScriptRoot 'ConvertToPDF.bas'))
+                }
+                catch {
+                    throw "Word denied programmatic VBA project access or import failed. No security settings were changed. See README.md for manual template creation and -TemplatePath. Details: $_"
+                }
+                Show-Step 'Saving macro-enabled template (.dotm). Check the Word window for any prompts...'
+                $doc.SaveAs2($package, 15) # wdFormatXMLTemplateMacroEnabled
             }
         }
         finally {
-            if ($word) {
-                Show-Step 'Quitting Word automation instance...'
-                try { $word.Quit(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) }
+            Show-Step 'Releasing Word VBA objects...'
+            if ($module) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($module) }
+            if ($project) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($project) }
+            try {
+                if ($doc) {
+                    Show-Step 'Closing temporary Word document...'
+                    $noSave = 0 # wdDoNotSaveChanges
+                    try { $doc.Close([ref]$noSave) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) }
+                }
+            }
+            finally {
+                if ($word) {
+                    Show-Step 'Quitting Word automation instance...'
+                    $noSave = 0 # wdDoNotSaveChanges
+                    try { $word.Quit([ref]$noSave) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) }
+                }
             }
         }
+
     }
 
     if ($Uninstall) {
