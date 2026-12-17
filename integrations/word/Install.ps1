@@ -1,0 +1,143 @@
+# Windows PowerShell 5.1 or newer; run with Word closed.
+[CmdletBinding(DefaultParameterSetName = 'Install')]
+param(
+    [Parameter(ParameterSetName = 'Install')]
+    [string]$PdfPlusPlusPath,
+    [Parameter(ParameterSetName = 'Install')]
+    [string]$TemplatePath,
+    [Parameter(ParameterSetName = 'Uninstall', Mandatory = $true)]
+    [switch]$Uninstall
+)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+$settings = 'HKCU:\Software\VB and VBA Program Settings\PDF++\Word'
+if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) {
+    throw 'Close all Word windows before installing or uninstalling the PDF++ integration.'
+}
+if (-not $Uninstall) {
+    if (-not $PdfPlusPlusPath) {
+        $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+        if (-not [IO.Path]::IsPathRooted($target)) { $target = Join-Path $repo $target }
+        $PdfPlusPlusPath = Join-Path $target 'release\PDF++.exe'
+    }
+    if (-not (Test-Path -LiteralPath $PdfPlusPlusPath -PathType Leaf)) {
+        throw "PDF++ executable not found: $PdfPlusPlusPath. Build it first with run.ps1, or pass -PdfPlusPlusPath."
+    }
+    $PdfPlusPlusPath = (Resolve-Path -LiteralPath $PdfPlusPlusPath).Path
+    if ($TemplatePath) { $TemplatePath = (Resolve-Path -LiteralPath $TemplatePath).Path }
+}
+
+# Generate a real macro-enabled template in a temporary directory.
+# Do not change AccessVBOM, trusted locations, or macro security.
+$work = Join-Path ([IO.Path]::GetTempPath()) ('pdfplusplus-word-' + [Guid]::NewGuid())
+[void](New-Item -ItemType Directory -Path $work)
+$package = Join-Path $work 'PDF++.dotm'
+$word = $null
+$doc = $null
+$project = $null
+$module = $null
+try {
+    try {
+        $word = New-Object -ComObject Word.Application
+        $word.Visible = $false
+        $startup = [string]$word.Options.DefaultFilePath(8) # wdStartupPath
+        if (-not $startup) { throw 'Word did not return a STARTUP directory.' }
+        $destination = Join-Path $startup 'PDF++.dotm'
+        if (-not $Uninstall -and -not $TemplatePath) {
+            $doc = $word.Documents.Add()
+            try {
+                $project = $doc.VBProject
+                $module = $project.VBComponents.Import((Join-Path $PSScriptRoot 'ConvertToPDF.bas'))
+            }
+            catch {
+                throw "Word denied programmatic VBA project access or import failed. No security settings were changed. See README.md for manual template creation and -TemplatePath. Details: $_"
+            }
+            $doc.SaveAs2($package, 15) # wdFormatXMLTemplateMacroEnabled
+        }
+    }
+    finally {
+        if ($module) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($module) }
+        if ($project) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($project) }
+        if ($doc) {
+            try { $doc.Close(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) }
+        }
+        if ($word) {
+            try { $word.Quit(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) }
+        }
+    }
+
+    if ($Uninstall) {
+        if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Force }
+        if (Test-Path -LiteralPath $settings) { Remove-ItemProperty -LiteralPath $settings -Name Executable -ErrorAction SilentlyContinue }
+        Write-Host 'PDF++ Word integration removed.'
+        return
+    }
+    if ($TemplatePath) { Copy-Item -LiteralPath $TemplatePath -Destination $package }
+
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Drawing
+    # Reuse the repository's existing application icon.
+    $icon = New-Object System.Drawing.Icon((Join-Path $repo 'assets\app-icon\pdfplusplus.ico'), 32, 32)
+    $png = Join-Path $work 'pdfplusplus.png'
+    try {
+        $bitmap = $icon.ToBitmap()
+        try { $bitmap.Save($png, [Drawing.Imaging.ImageFormat]::Png) } finally { $bitmap.Dispose() }
+    } finally { $icon.Dispose() }
+
+    function Read-Part($zip, [string]$name) {
+        $entry = $zip.GetEntry($name)
+        if (-not $entry) { throw "Template is missing $name." }
+        $reader = New-Object IO.StreamReader($entry.Open())
+        try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
+    function Write-Part($zip, [string]$name, [string]$content) {
+        $old = $zip.GetEntry($name)
+        if ($old) { $old.Delete() }
+        $writer = New-Object IO.StreamWriter($zip.CreateEntry($name).Open(), (New-Object Text.UTF8Encoding($false)))
+        try { $writer.Write($content) } finally { $writer.Dispose() }
+    }
+
+    $zip = [IO.Compression.ZipFile]::Open($package, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+        if (-not $zip.GetEntry('word/vbaProject.bin')) {
+            throw 'The template has no VBA project. Import ConvertToPDF.bas and save as a .dotm first.'
+        }
+        [xml]$types = Read-Part $zip '[Content_Types].xml'
+        $main = @($types.DocumentElement.ChildNodes | Where-Object { $_.PartName -eq '/word/document.xml' })
+        if ($main.Count -ne 1 -or $main[0].ContentType -ne 'application/vnd.ms-word.template.macroEnabledTemplate.main+xml') {
+            throw 'The supplied file is not a macro-enabled Word template (.dotm).'
+        }
+        $relNs = 'http://schemas.openxmlformats.org/package/2006/relationships'
+        $uiType = 'http://schemas.microsoft.com/office/2007/relationships/ui/extensibility'
+        [xml]$rels = Read-Part $zip '_rels/.rels'
+        if (@($rels.DocumentElement.ChildNodes | Where-Object { $_.Type -eq $uiType -or $_.Type -eq 'http://schemas.microsoft.com/office/2006/relationships/ui/extensibility' }).Count) {
+            throw 'Use a fresh template without existing custom Ribbon XML.'
+        }
+        $rel = $rels.CreateElement('Relationship', $relNs)
+        $rel.SetAttribute('Id', 'rIdPDFPlusPlus')
+        $rel.SetAttribute('Type', $uiType)
+        $rel.SetAttribute('Target', 'customUI/customUI14.xml')
+        [void]$rels.DocumentElement.AppendChild($rel)
+        Write-Part $zip '_rels/.rels' $rels.OuterXml
+        Write-Part $zip 'customUI/customUI14.xml' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'customUI.xml')))
+        Write-Part $zip 'customUI/_rels/customUI14.xml.rels' '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="pdfplusplusIcon" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="pdfplusplus.png"/></Relationships>'
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $png, 'customUI/pdfplusplus.png')
+        foreach ($part in @(@('/customUI/customUI14.xml', 'application/xml'), @('/customUI/pdfplusplus.png', 'image/png'))) {
+            $override = $types.CreateElement('Override', $types.DocumentElement.NamespaceURI)
+            $override.SetAttribute('PartName', $part[0])
+            $override.SetAttribute('ContentType', $part[1])
+            [void]$types.DocumentElement.AppendChild($override)
+        }
+        Write-Part $zip '[Content_Types].xml' $types.OuterXml
+    }
+    finally { $zip.Dispose() }
+
+    [void](New-Item -ItemType Directory -Path $startup -Force)
+    Copy-Item -LiteralPath $package -Destination $destination -Force
+    [void](New-Item -Path $settings -Force)
+    [void](New-ItemProperty -LiteralPath $settings -Name Executable -Value $PdfPlusPlusPath -PropertyType String -Force)
+    Write-Host "Installed: $destination"
+    Write-Host 'Open Word and choose File > Save as PDF++.'
+}
+finally {
+    Remove-Item -LiteralPath $work -Recurse -Force
+}
