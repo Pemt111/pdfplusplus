@@ -1,6 +1,12 @@
 Attribute VB_Name = "PDFPlusPlusExport"
 Option Explicit
 
+' VBA7 is available in both 32- and 64-bit desktop Word 2010+.
+Private Declare PtrSafe Function ShellExecuteW Lib "shell32.dll" ( _
+    ByVal hwnd As LongPtr, ByVal operation As LongPtr, ByVal file As LongPtr, _
+    ByVal parameters As LongPtr, ByVal directory As LongPtr, _
+    ByVal showCommand As Long) As LongPtr
+
 ' RibbonX callback: export the active document, not this global template.
 Public Sub PDFPlusPlusSaveAs(ByVal control As Office.IRibbonControl)
     Dim doc As Word.Document
@@ -9,6 +15,7 @@ Public Sub PDFPlusPlusSaveAs(ByVal control As Office.IRibbonControl)
     Dim dlg As Office.FileDialog
     Dim i As Long, pdfFilter As Long
     Dim exported As Boolean
+    Dim args As String, launchResult As LongPtr
 
     On Error GoTo Failed
     If Application.Documents.Count = 0 Then
@@ -54,6 +61,10 @@ Public Sub PDFPlusPlusSaveAs(ByVal control As Office.IRibbonControl)
     End With
     ' Never Execute the Save As dialog: that would change the Word document.
     If LCase$(Right$(target, 4)) <> ".pdf" Then target = target & ".pdf"
+    If Not fs.FolderExists(fs.GetParentFolderName(target)) Then
+        MsgBox "Select an accessible local or network folder for the PDF.", vbExclamation, "PDF++"
+        Exit Sub
+    End If
     If fs.FileExists(target) Then
         If MsgBox("Replace the existing PDF?" & vbCrLf & target, _
                   vbQuestion Or vbYesNo Or vbDefaultButton2, "PDF++") <> vbYes Then Exit Sub
@@ -67,7 +78,9 @@ Public Sub PDFPlusPlusSaveAs(ByVal control As Office.IRibbonControl)
         DocStructureTags:=True, BitmapMissingFonts:=True, UseISO19005_1:=False
     exported = True
     If Not fs.FileExists(target) Then Err.Raise vbObjectError + 1200, , "The exported PDF was not found."
-    Shell """" & exe & """ """ & target & """", vbNormalFocus
+    args = """" & target & """"
+    launchResult = ShellExecuteW(0, 0, StrPtr(exe), StrPtr(args), 0, vbNormalFocus)
+    If launchResult <= 32 Then Err.Raise vbObjectError + 1201, , "PDF++ launch failed (code " & CStr(launchResult) & ")."
     Exit Sub
 
 Failed:
