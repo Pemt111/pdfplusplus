@@ -9,6 +9,10 @@ param(
     [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
+function Show-Step([string]$Message) {
+    Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date), $Message)
+}
+Show-Step 'Checking Word is closed and locating PDF++...'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $settings = 'HKCU:\Software\VB and VBA Program Settings\PDF++\Word'
 if (Get-Process -Name WINWORD -ErrorAction SilentlyContinue) {
@@ -38,45 +42,61 @@ $project = $null
 $module = $null
 try {
     try {
+        Show-Step 'Starting Microsoft Word via COM...'
         $word = New-Object -ComObject Word.Application
+        Show-Step 'Word started. Setting visibility...'
         $word.Visible = $false
+        Show-Step 'Reading Word STARTUP directory...'
         $startup = [string]$word.Options.DefaultFilePath(8) # wdStartupPath
         if (-not $startup) { throw 'Word did not return a STARTUP directory.' }
         $destination = Join-Path $startup 'PDF++.dotm'
+        Show-Step "Word STARTUP directory: $startup"
         if (-not $Uninstall -and -not $TemplatePath) {
+            Show-Step 'Creating blank Word template...'
             $doc = $word.Documents.Add()
             try {
+                Show-Step 'Accessing VBA project...'
                 $project = $doc.VBProject
+                Show-Step 'Importing PDF++ VBA module...'
                 $module = $project.VBComponents.Import((Join-Path $PSScriptRoot 'ConvertToPDF.bas'))
             }
             catch {
                 throw "Word denied programmatic VBA project access or import failed. No security settings were changed. See README.md for manual template creation and -TemplatePath. Details: $_"
             }
+            Show-Step 'Saving macro-enabled template (.dotm)...'
             $doc.SaveAs2($package, 15) # wdFormatXMLTemplateMacroEnabled
         }
     }
     finally {
+        Show-Step 'Releasing Word VBA objects...'
         if ($module) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($module) }
         if ($project) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($project) }
         try {
             if ($doc) {
+                Show-Step 'Closing temporary Word document...'
                 try { $doc.Close(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($doc) }
             }
         }
         finally {
             if ($word) {
+                Show-Step 'Quitting Word automation instance...'
                 try { $word.Quit(0) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($word) }
             }
         }
     }
 
     if ($Uninstall) {
+        Show-Step 'Removing installed Word integration...'
         if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Force }
         if (Test-Path -LiteralPath $settings) { Remove-ItemProperty -LiteralPath $settings -Name Executable -ErrorAction SilentlyContinue }
         Write-Host 'PDF++ Word integration removed.'
         return
     }
-    if ($TemplatePath) { Copy-Item -LiteralPath $TemplatePath -Destination $package }
+    if ($TemplatePath) {
+        Show-Step 'Copying supplied Word template...'
+        Copy-Item -LiteralPath $TemplatePath -Destination $package
+    }
+    Show-Step 'Preparing PDF++ icon and packaging libraries...'
 
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Drawing
     # Reuse the repository's existing application icon.
@@ -100,6 +120,7 @@ try {
         try { $writer.Write($content) } finally { $writer.Dispose() }
     }
 
+    Show-Step 'Packaging Backstage menu and icon into template...'
     $zip = [IO.Compression.ZipFile]::Open($package, [IO.Compression.ZipArchiveMode]::Update)
     try {
         if (-not $zip.GetEntry('word/vbaProject.bin')) {
@@ -135,13 +156,16 @@ try {
     }
     finally { $zip.Dispose() }
 
+    Show-Step 'Installing template in Word STARTUP directory...'
     [void](New-Item -ItemType Directory -Path $startup -Force)
     Copy-Item -LiteralPath $package -Destination $destination -Force
+    Show-Step 'Registering PDF++ executable path...'
     if (-not (Test-Path -LiteralPath $settings)) { [void](New-Item -Path $settings -Force) }
     [void](New-ItemProperty -LiteralPath $settings -Name Executable -Value $PdfPlusPlusPath -PropertyType String -Force)
     Write-Host "Installed: $destination"
     Write-Host 'Open Word and choose File > Save as PDF++.'
 }
 finally {
+    Show-Step 'Cleaning up temporary files...'
     Remove-Item -LiteralPath $work -Recurse -Force
 }
