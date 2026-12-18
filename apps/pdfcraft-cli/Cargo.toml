@@ -1,5 +1,6 @@
 [package]
 name = "pdfcraft-cli"
+default-run = "pdfcraft-cli"
 description = "PdfCraft command-line tool: inspect, render and robustness-check PDFs"
 version.workspace = true
 edition.workspace = true
@@ -8,6 +9,11 @@ license.workspace = true
 [[bin]]
 name = "pdfcraft-cli"
 path = "src/main.rs"
+
+[[bin]]
+name = "pdfplusplus-preview-worker"
+path = "src/bin/pdfplusplus-preview-worker.rs"
+required-features = ["preview-worker"]
 
 [lints]
 workspace = true
@@ -34,5 +40,7 @@ winresource = "0.1"
 
 [features]
 default = ["mcp"]
+# Opt-in read-only renderer for the Windows shell integration.
+preview-worker = []
 # The opt-in MCP server (`pdfcraft-cli mcp`). Build with --no-default-features to leave it out.
 mcp = ["pdfcraft-automation/mcp"]
