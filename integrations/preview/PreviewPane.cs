@@ -14,6 +14,8 @@ namespace PDFPlusPlus.Preview
     {
         private const int Gap = 12;
         private const long CacheBudget = 96L * 1024 * 1024;
+        // Do not accumulate stuck COM stream readers if the host stops responding.
+        private static readonly System.Threading.SemaphoreSlim LoadSlots = new System.Threading.SemaphoreSlim(2);
         private IntPtr parent;
         private readonly Canvas canvas;
         private readonly VScrollBar vertical;
@@ -25,9 +27,13 @@ namespace PDFPlusPlus.Preview
         private long cacheBytes;
         private SizeF[] geometry = new SizeF[0];
         private Rectangle[] pages = new Rectangle[0];
-        private Worker worker;
+        private volatile Worker worker;
+        private readonly object workerGate = new object();
         private bool busy, layingOut;
         private volatile bool closed;
+        private bool resourcesDisposed;
+        private Timer loadTimer;
+        internal bool Cancelled { get { return closed; } }
         private int generation, contentWidth, contentHeight;
         private double zoom = 1;
         private string message = "Loading PDF preview...";
@@ -61,6 +67,7 @@ namespace PDFPlusPlus.Preview
                 var p = base.CreateParams;
                 p.Parent = parent;
                 p.Style = (p.Style & ~unchecked((int)0x80000000)) | 0x40000000; // WS_CHILD, not WS_POPUP
+                p.ExStyle |= 0x00000004; // WS_EX_NOPARENTNOTIFY: avoid synchronous parent notifications on creation/destruction.
                 return p;
             }
         }
@@ -73,7 +80,7 @@ namespace PDFPlusPlus.Preview
             // No focus activation; the host owns keyboard focus until SetFocus.
             Native.SetWindowPos(Handle, IntPtr.Zero, bounds.Left, bounds.Top,
                 (int)Math.Max(0, Math.Min(Int32.MaxValue, (long)bounds.Right - bounds.Left)),
-                (int)Math.Max(0, Math.Min(Int32.MaxValue, (long)bounds.Bottom - bounds.Top)), 0x54);
+                (int)Math.Max(0, Math.Min(Int32.MaxValue, (long)bounds.Bottom - bounds.Top)), 0x4054);
         }
 
         internal bool FocusDocument() { return canvas.Focus(); }
@@ -85,19 +92,44 @@ namespace PDFPlusPlus.Preview
             catch (InvalidOperationException) { /* The host unloaded us. */ }
         }
 
-        internal void Open(byte[] bytes)
+        internal void Open(Func<byte[]> read)
         {
             if (closed) return;
-            try { worker = new Worker(); }
-            catch (Exception) { ShowError("The PDF++ preview renderer could not be started."); return; }
             busy = true;
-            Worker current = worker;
-            Task.Run(delegate { return current.Open(bytes); }).ContinueWith(task =>
+            loadTimer = new Timer { Interval = 30000 };
+            loadTimer.Tick += delegate
             {
-                // Observe faults even if the host has already unloaded this pane.
+                CancelPreview();
+                ShowError("The PDF preview timed out. Open the PDF in PDF++ to view it.");
+            };
+            loadTimer.Start();
+            Task.Run(delegate
+            {
+                if (!LoadSlots.Wait(0)) throw new PreviewException("The preview reader is busy. Try again later.");
+                try
+                {
+                    byte[] bytes = read();
+                    if (closed) throw new OperationCanceledException();
+                    Worker current = new Worker();
+                    lock (workerGate)
+                    {
+                        if (!closed) worker = current;
+                    }
+                    // If Unload raced with process creation, the new process still gets cleaned up.
+                    if (closed)
+                    {
+                        current.Dispose();
+                        throw new OperationCanceledException();
+                    }
+                    return current.Open(bytes);
+                }
+                finally { LoadSlots.Release(); }
+            }).ContinueWith(task =>
+            {
                 Exception error = task.IsFaulted ? task.Exception.GetBaseException() : null;
                 Post(delegate
                 {
+                    StopLoadTimer();
                     busy = false;
                     if (error != null || task.IsCanceled)
                     {
@@ -111,12 +143,39 @@ namespace PDFPlusPlus.Preview
             });
         }
 
+        private void StopWorker()
+        {
+            Worker old;
+            lock (workerGate)
+            {
+                old = worker;
+                worker = null;
+            }
+            // Process kill / pipe disposal can block if another thread is reading or writing.
+            // No COM callback or preview UI thread should wait for that cleanup.
+            if (old != null) Task.Run(delegate { try { old.Dispose(); } catch (Exception) { } });
+        }
+
+        private void StopLoadTimer()
+        {
+            var timer = loadTimer;
+            loadTimer = null;
+            if (timer != null) { timer.Stop(); timer.Dispose(); }
+        }
+
+        internal void CancelPreview()
+        {
+            closed = true;
+            StopLoadTimer();
+            StopWorker();
+        }
+
         internal void ShowError(string error)
         {
             message = error;
             geometry = new SizeF[0];
             pages = new Rectangle[0];
-            if (worker != null) { worker.Dispose(); worker = null; }
+            StopWorker();
             ClearCache();
             canvas.AccessibleDescription = error;
             canvas.Invalidate();
@@ -294,7 +353,8 @@ namespace PDFPlusPlus.Preview
 
         private void RequestVisible()
         {
-            if (closed || busy || worker == null || pages.Length == 0) return;
+            Worker current = worker;
+            if (closed || busy || current == null || pages.Length == 0) return;
             int page = FirstVisible(vertical.Value);
             while (VisiblePage(page) && (cache.ContainsKey(page) || failed.Contains(page))) page++;
             if (!VisiblePage(page)) return;
@@ -307,7 +367,6 @@ namespace PDFPlusPlus.Preview
                 if (cacheBytes > CacheBudget - 32000000L) return;
             }
             int requestPage = page, requestWidth = pages[page].Width, requestGeneration = generation;
-            Worker current = worker;
             busy = true;
             Task.Run(delegate { return current.Render(requestPage, requestWidth); }).ContinueWith(task =>
             {
@@ -392,10 +451,10 @@ namespace PDFPlusPlus.Preview
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && !closed)
+            if (disposing && !resourcesDisposed)
             {
-                closed = true;
-                if (worker != null) { worker.Dispose(); worker = null; }
+                resourcesDisposed = true;
+                CancelPreview();
                 ClearCache();
                 menu.Dispose();
             }

@@ -8,6 +8,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Threading;
+using Timer = System.Windows.Forms.Timer;
 
 [assembly: ComVisible(false)]
 
@@ -91,11 +92,14 @@ namespace PDFPlusPlus.Preview
         private IntPtr parent;
         private Rect rect;
         private PreviewPane pane;
+        private bool pendingPreview;
+        private Timer dispatch;
+        private readonly System.Collections.Generic.List<PreviewPane> retiring = new System.Collections.Generic.List<PreviewPane>();
 
         public int Initialize(IStream source, uint mode)
         {
             if (source == null) return InvalidArgument;
-            if (stream != null || pane != null) return AlreadyInitialized;
+            if (stream != null || pane != null || pendingPreview) return AlreadyInitialized;
             stream = source;
             return 0;
         }
@@ -113,44 +117,77 @@ namespace PDFPlusPlus.Preview
             return Place();
         }
 
+        // Defer window operations until the host's synchronous COM call has returned.
+        // Never create/reparent a WinForms HWND while Explorer/Outlook is waiting on us.
+        private void Schedule()
+        {
+            if (dispatch == null)
+            {
+                dispatch = new Timer { Interval = 15 };
+                dispatch.Tick += Dispatch;
+            }
+            dispatch.Start();
+        }
+
         private int Place()
         {
-            if (pane == null) return 0;
-            try { pane.Place(parent, rect); return 0; }
+            try { if (pane != null || pendingPreview) Schedule(); return 0; }
             catch (Exception) { return Fail; }
         }
 
         public int DoPreview()
         {
             if (parent == IntPtr.Zero || stream == null) return Fail;
-            if (pane != null) return AlreadyInitialized;
-            try
-            {
-                pane = new PreviewPane(parent);
-                pane.Place(parent, rect);
-            }
-            catch (Exception)
-            {
-                Unload();
-                return Fail;
-            }
-            try
-            {
-                pane.Open(ReadStream(stream));
-            }
-            catch (Exception e)
-            {
-                pane.ShowError(e is PreviewException ? e.Message : "The PDF attachment could not be read.");
-            }
-            finally { ReleaseStream(); }
-            // Even an unreadable/password-protected PDF has meaningful status in the pane.
-            return 0;
+            if (pane != null || pendingPreview) return AlreadyInitialized;
+            pendingPreview = true;
+            try { Schedule(); return 0; }
+            catch (Exception) { pendingPreview = false; return Fail; }
         }
 
-        private static byte[] ReadStream(IStream input)
+        private void Dispatch(object sender, EventArgs args)
         {
-            // IStream belongs to the host's COM apartment. Only copying is synchronous;
-            // parsing/rendering are performed on the worker process and never on this thread.
+            var timer = dispatch;
+            dispatch = null;
+            if (timer != null) { timer.Stop(); timer.Dispose(); }
+            // Release prior windows on the preview apartment, outside Unload.
+            var oldPanes = retiring.ToArray();
+            retiring.Clear();
+            foreach (var old in oldPanes)
+                try { old.Dispose(); } catch (Exception) { }
+
+            if (pendingPreview)
+            {
+                pendingPreview = false;
+                IStream source = stream;
+                stream = null;
+                if (source == null || parent == IntPtr.Zero) return;
+                try
+                {
+                    var current = new PreviewPane(parent);
+                    pane = current;
+                    current.Place(parent, rect);
+                    // The RCW marshals calls across apartments. Keep it alive only in
+                    // the asynchronous copy; do not ReleaseComObject while a read is in flight.
+                    current.Open(delegate { return ReadStream(source, delegate { return current.Cancelled; }); });
+                }
+                catch (Exception)
+                {
+                    var old = pane;
+                    pane = null;
+                    if (old != null) try { old.Dispose(); } catch (Exception) { }
+                }
+            }
+            else if (pane != null)
+            {
+                try { pane.Place(parent, rect); } catch (Exception) { }
+            }
+        }
+
+        private static byte[] ReadStream(IStream input, Func<bool> cancelled)
+        {
+            // This runs on a managed background thread; the RCW handles COM apartment
+            // marshalling. Check cancellation between chunks and never wait here on the UI thread.
+            if (cancelled()) throw new OperationCanceledException();
             try { input.Seek(0, 0, IntPtr.Zero); }
             catch (COMException) { /* Sequential streams may not support seek. */ }
             var count = Marshal.AllocCoTaskMem(sizeof(int));
@@ -161,6 +198,7 @@ namespace PDFPlusPlus.Preview
                     var buffer = new byte[65536];
                     while (true)
                     {
+                        if (cancelled()) throw new OperationCanceledException();
                         Marshal.WriteInt32(count, 0);
                         input.Read(buffer, buffer.Length, count);
                         int n = Marshal.ReadInt32(count);
@@ -176,24 +214,19 @@ namespace PDFPlusPlus.Preview
             finally { Marshal.FreeCoTaskMem(count); }
         }
 
-        private void ReleaseStream()
-        {
-            var old = stream;
-            stream = null;
-            if (old != null && Marshal.IsComObject(old))
-            {
-                try { Marshal.ReleaseComObject(old); }
-                catch (Exception) { }
-            }
-        }
-
         public int Unload()
         {
+            pendingPreview = false;
+            stream = null;
             var old = pane;
             pane = null;
-            try { if (old != null) old.Dispose(); }
-            catch (Exception) { }
-            finally { ReleaseStream(); }
+            if (old != null)
+            {
+                old.CancelPreview();
+                retiring.Add(old);
+                try { Schedule(); }
+                catch (Exception) { /* The surrogate's shutdown will release its window. */ }
+            }
             return 0;
         }
 
@@ -227,14 +260,7 @@ namespace PDFPlusPlus.Preview
 
         public int SetSite(object value)
         {
-            var old = site;
-            if (Object.ReferenceEquals(old, value)) return 0;
             site = value;
-            if (old != null && Marshal.IsComObject(old))
-            {
-                try { Marshal.ReleaseComObject(old); }
-                catch (Exception) { }
-            }
             return 0;
         }
 
